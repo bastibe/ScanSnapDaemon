@@ -119,6 +119,9 @@ def process(sides, work, cleanup):
             jpeg = work / f"page-{index}.jpg"
             if cleanup:
                 image = whiten(image)
+            # Head-first feeding yields upside-down images. Apply the default
+            # before OCR so confident orientation detection can override it.
+            image = image.transpose(Image.Transpose.ROTATE_180)
             image.save(jpeg, dpi=(300, 300), quality=85)
             images.append(jpeg)
     if not images:

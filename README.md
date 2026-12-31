@@ -23,6 +23,9 @@ automatic length. When the feeder empties, the listener trims detected
 trailing scanner backing, skips likely blank sides and converts pages
 without substantial color to grayscale. It uses local OCRmyPDF and
 Tesseract for orientation, deskewing and German and English search text.
+Both sides are turned 180 degrees for normal loading before orientation
+detection. Pages with little text keep that default. High-confidence
+orientation results can override it.
 Up to three pages run concurrently. Output stays in feeder order.
 
 Paper whitening runs before OCR. It estimates the background locally,

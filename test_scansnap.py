@@ -83,3 +83,14 @@ class ScanTest(unittest.TestCase):
         (self.work / "side-000002.pnm.part").touch()
         scansnap.capture("test", self.work)
         report.assert_called_with("Scanning", "1 page scanned")
+
+    def test_default_orientation_before_ocr(self):
+        image = Image.new("RGB", (600, 900), "white")
+        ImageDraw.Draw(image).rectangle((90, 90, 150, 150), fill="blue")
+        side = self.work / "drawing.pnm"
+        image.save(side)
+        with patch("scansnap.recognize", side_effect=lambda path: path):
+            page, = scansnap.process([side], self.work, cleanup=True)
+        with Image.open(page) as rotated:
+            self.assertLess(rotated.getpixel((480, 780))[0], 50)
+            self.assertGreater(rotated.getpixel((120, 120))[0], 240)
