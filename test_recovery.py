@@ -21,7 +21,7 @@ class RecoveryTest(unittest.TestCase):
 
     @patch("scansnap.resume_button", return_value="reopened")
     def test_multiple_interruptions(self, button):
-        def feed(device, batch, offset):
+        def feed(device, batch, offset, on_side):
             if batch.name.endswith("0"):
                 write(batch, 1, 2, 3)
                 raise scansnap.InterruptedFeed()
@@ -45,7 +45,7 @@ class RecoveryTest(unittest.TestCase):
         batch.mkdir()
         write(batch, 1, 2, 3, 4)
         (batch / "side-000004.pnm").write_bytes(b"P6\n30 30\n255\n")
-        def feed(device, batch, offset):
+        def feed(device, batch, offset, on_side):
             write(batch, 5, 6)
             return sorted(batch.glob("*.pnm"))
         with patch("scansnap.capture", feed):
@@ -60,3 +60,54 @@ class RecoveryTest(unittest.TestCase):
                                            "top-edge": edge, "page-loaded": 1}
         with patch("scansnap.events", changes):
             self.assertEqual(scansnap.wait_for_button(sheets=1), "0-0")
+
+    def test_processing_starts_before_feeder_exits(self):
+        from threading import Event
+        started = Event()
+        write(self.work, 1)
+        (self.work / "side-000002.pnm.part").touch()
+
+        def run(side, jpeg, cleanup):
+            started.set()
+            return side
+
+        with patch("scansnap.subprocess.Popen") as popen, patch("scansnap.process_side", run):
+            child = popen.return_value.__enter__.return_value
+            child.returncode = None
+
+            def wait(timeout):
+                if not child.waited:
+                    child.waited = True
+                    raise scansnap.subprocess.TimeoutExpired("scanimage", timeout)
+                self.assertTrue(started.wait(2))
+                child.returncode = 7
+
+            child.waited = False
+            child.wait.side_effect = wait
+            with scansnap.ThreadPoolExecutor(max_workers=2) as pool:
+                queue = scansnap.PageQueue(pool, self.work, True)
+                scansnap.capture("test", self.work, on_side=queue.submit)
+                self.assertEqual(list(queue.jobs), [self.work / "side-000001.pnm"])
+
+    def test_orphan_failure_is_ignored_and_replacement_is_distinct(self):
+        first = self.work / "feed-000000"
+        second = self.work / "feed-000001"
+        first.mkdir()
+        second.mkdir()
+        write(first, 1, 2, 3)
+        write(second, 4, 5)
+        sides = scansnap.complete_pairs(first) + scansnap.complete_pairs(second)
+        orphan = first / "side-000003.pnm"
+
+        def run(side, jpeg, cleanup):
+            if side == orphan:
+                raise ValueError("abandoned front")
+            return side
+
+        with patch("scansnap.process_side", run), scansnap.ThreadPoolExecutor(max_workers=2) as pool:
+            queue = scansnap.PageQueue(pool, self.work, True)
+            self.assertIsInstance(queue.submit(orphan).exception(), ValueError)
+            for path in reversed(sides):
+                queue.submit(path)
+            self.assertEqual(queue.finish(sides), sides)
+            self.assertEqual(len(queue.jobs), 5)

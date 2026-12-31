@@ -103,7 +103,7 @@ class InterruptedFeed(RuntimeError):
     pass
 
 
-def capture(device, work, offset=0):
+def capture(device, work, offset=0, on_side=None):
     count = 0
     status("Scanning", "Waiting for first page…")
     with subprocess.Popen([
@@ -119,6 +119,8 @@ def capture(device, work, offset=0):
             # scanimage renames each .part file only after the side is complete.
             while (work / f"side-{count + 1:06d}.pnm").exists():
                 count += 1
+                if on_side:
+                    on_side(work / f"side-{count:06d}.pnm")
                 total = count + offset
                 status("Scanning", f"{total} page{'s' if total != 1 else ''} scanned")
             if result.returncode is not None:
@@ -157,11 +159,14 @@ def resume_button(sheets):
             time.sleep(2)
 
 
-def acquire(work, device=None):
+def acquire(work, device=None, on_side=None):
     # A separate directory per feed prevents scanimage from overwriting a
     # completed side or pairing an orphaned front with the next sheet.
     batches = sorted(work.glob("feed-*"))
     sides = [side for batch in batches for side in complete_pairs(batch)]
+    if on_side:
+        for side in sides:
+            on_side(side)
     while True:
         if device is None:
             device = resume_button(len(sides) // 2)
@@ -169,7 +174,7 @@ def acquire(work, device=None):
         batch.mkdir()
         batches.append(batch)
         try:
-            files = capture(device, batch, len(sides))
+            files = capture(device, batch, len(sides), on_side)
         except InterruptedFeed as error:
             print(error, flush=True)
             files = None
@@ -190,42 +195,74 @@ def recognize(image):
     return page
 
 
-def process(sides, work, cleanup):
-    images = []
-    for index, side in enumerate(sides):
-        status("Processing", f"Processing page {index + 1} of {len(sides)}", index, len(sides))
-        with Image.open(side) as source:
-            source.load()
-            image = prepare(source)
-            if image is None:
-                print(f"Skipping blank side {index + 1}", flush=True)
-                continue
-            jpeg = work / f"page-{index}.jpg"
-            if cleanup:
-                image = whiten(image)
-            # Head-first feeding yields upside-down images. Apply the default
-            # before OCR so confident orientation detection can override it.
-            image = image.transpose(Image.Transpose.ROTATE_180)
-            image.save(jpeg, dpi=(300, 300), quality=85)
-            images.append(jpeg)
-    if not images:
-        raise ValueError("All sides appear blank. Originals retained.")
+def process_side(side, jpeg, cleanup):
+    with Image.open(side) as source:
+        source.load()
+        image = prepare(source)
+        if image is None:
+            return None
+        if cleanup:
+            image = whiten(image)
+        # Default to head-first feeding before automatic orientation.
+        image = image.transpose(Image.Transpose.ROTATE_180)
+        image.save(jpeg, dpi=(300, 300), quality=85)
+    del image
+    return recognize(jpeg)
 
-    total = len(images)
-    status("OCR", f"Recognizing text, 0 of {total}", 0, total)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(recognize, image) for image in images]
-        for done, job in enumerate(as_completed(jobs), start=1):
+
+class PageQueue:
+    """Schedule each closed file once. Only validated sheets enter the PDF."""
+
+    def __init__(self, pool, work, cleanup):
+        self.pool = pool
+        self.work = work
+        self.cleanup = cleanup
+        self.jobs = {}
+
+    def submit(self, side):
+        # Paths include the feed directory, so re-feeding after a jam cannot
+        # reuse an interrupted sheet's result or overwrite its in-flight JPEG.
+        if side not in self.jobs:
+            jpeg = self.work / f"page-{len(self.jobs)}.jpg"
+            self.jobs[side] = self.pool.submit(process_side, side, jpeg, self.cleanup)
+        return self.jobs[side]
+
+    def finish(self, sides):
+        jobs = [self.submit(side) for side in sides]
+        accepted = set(jobs)
+        for job in self.jobs.values():
+            if job not in accepted:
+                job.cancel()
+        remaining = [job for job in jobs if not job.done()]
+        total = len(jobs)
+        done = total - len(remaining)
+        if remaining:
+            status("OCR", f"Processing sides, {done} of {total}", done, total)
+        for job in as_completed(remaining):
             job.result()
-            status("OCR", f"Recognizing text, {done} of {total}", done, total)
-    # Workers can finish out of order. Assemble in feeder order.
-    return [job.result() for job in jobs]
+            done += 1
+            status("OCR", f"Processing sides, {done} of {total}", done, total)
+        pages = []
+        for index, job in enumerate(jobs, 1):
+            page = job.result()
+            if page is None:
+                print(f"Skipping blank side {index}", flush=True)
+            else:
+                pages.append(page)
+        if not pages:
+            raise ValueError("All sides appear blank. Originals retained.")
+        return pages
 
 
-def publish(sides, work, stamp, cleanup=True):
+def process(sides, work, cleanup):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return PageQueue(pool, work, cleanup).finish(sides)
+
+
+def publish(sides, work, stamp, cleanup=True, queue=None):
     if not sides or len(sides) % 2:
         raise ValueError("Expected complete duplex pairs")
-    pages = process(sides, work, cleanup)
+    pages = queue.finish(sides) if queue else process(sides, work, cleanup)
     status("Saving PDF", "Checking document…", len(pages), len(pages))
     pdf = work / "document.pdf"
     subprocess.run(["pdfunite", *pages, pdf], check=True)
@@ -262,8 +299,10 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None):
         (work / "session.json").write_text(json.dumps(dict(stamp=stamp, cleanup=cleanup)))
     print("Scanning into", work, flush=True)
     try:
-        sides = acquire(work, device)
-        destination = publish(sides, work, stamp, cleanup)
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            queue = PageQueue(pool, work, cleanup)
+            sides = acquire(work, device, queue.submit)
+            destination = publish(sides, work, stamp, queue=queue)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise

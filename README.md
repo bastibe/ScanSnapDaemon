@@ -47,14 +47,17 @@ Use `--once` for one document or `--output DIRECTORY` to change the destination.
 The output filesystem needs hard link support for atomic publication.
 
 The scanner captures both sides at 300 dpi in color with A4 width and
-automatic length. When the feeder empties, the listener trims detected
+automatic length. As each side finishes, the listener trims detected
 trailing scanner backing, skips likely blank sides and converts pages
 without substantial color to grayscale. It uses local OCRmyPDF and
 Tesseract for orientation, deskewing and German and English search text.
 Both sides are turned 180 degrees for normal loading before orientation
 detection. Pages with little text keep that default. High-confidence
 orientation results can override it.
-Up to three pages run concurrently. Output stays in feeder order.
+Up to three sides process concurrently while the feeder runs. The PDF
+uses only complete duplex pairs in feeder order. If a sheet jams after
+its front has reached OCR, that result is ignored when the sheet is
+rescanned. Restarting a session reprocesses its completed sheets.
 
 Paper whitening runs before OCR. It estimates the background locally,
 reduces bleed-through and masks the outer 1 mm of full-size scans.
@@ -103,7 +106,8 @@ On a desktop the listener launches a separate PySide6 process. Its small
 click-through window appears at the bottom right of the primary screen
 via X11 or XWayland. Native Wayland placement depends on the compositor.
 When the feeder is running, the window counts completed sides, not physical
-sheets. Processing counts all sides. OCR progress counts only retained pages.
+sheets. After feeding, processing progress includes sides already finished
+and blank sides that needed no OCR.
 In continuous mode the ready message appears after SANE reopens the
 device. In one-shot mode the window confirms the save and exits.
 Use `--no-overlay` to run without Qt. Scanning continues if the UI exits.
