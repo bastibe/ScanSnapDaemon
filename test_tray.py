@@ -1,0 +1,76 @@
+"""Run with QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest test_tray."""
+import os
+import unittest
+from unittest.mock import patch
+
+try:
+    import tray
+except ModuleNotFoundError as error:
+    if error.name != "PySide6":
+        raise
+    raise unittest.SkipTest("Requires PySide6") from error
+
+
+class TrayTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = tray.QApplication.instance() or tray.QApplication([])
+
+    def setUp(self):
+        with patch.object(tray.QProcess, "start"):
+            self.desktop = tray.Desktop()
+        self.addCleanup(self.desktop.deleteLater)
+
+    def test_pause_resume(self):
+        d = self.desktop
+        with patch.object(d.worker, "start") as start:
+            d.pause()
+            self.assertTrue(d.paused)
+            d.start()
+            start.assert_not_called()
+            d.pause()
+            start.assert_called_once()
+
+    def test_handoff(self):
+        d = self.desktop
+        with patch.object(tray.subprocess, "Popen") as launch, patch.object(d.worker, "start") as start:
+            d.open_naps()
+            launch.assert_called_once()
+            self.assertFalse(d.pause_action.isEnabled())
+            launch.return_value.poll.return_value = None
+            d.check_naps()
+            start.assert_not_called()
+            launch.return_value.poll.return_value = 0
+            d.check_naps()
+            start.assert_called_once()
+
+    def test_handoff_while_paused(self):
+        d = self.desktop
+        d.pause()
+        with patch.object(tray.subprocess, "Popen"), patch.object(d.worker, "start") as start:
+            d.open_naps()
+            d.check_naps()
+            self.assertTrue(d.paused)
+            start.assert_not_called()
+
+    def test_no_handoff_during_scan(self):
+        d = self.desktop
+        d.busy = True
+        d.update_state("Scanning")
+        self.assertFalse(d.pause_action.isEnabled())
+        self.assertFalse(d.external.isEnabled())
+
+    def test_disconnect_and_retry(self):
+        d = self.desktop
+        with patch.object(d.worker, "canReadLine", side_effect=[True, False]), \
+             patch.object(d.worker, "readLine", return_value=b'["Unavailable","",0,0,0]'):
+            d.finished(0, tray.QProcess.NormalExit)
+        self.assertIn("unavailable", d.summary.text())
+        self.assertTrue(d.retry.isActive())
+        with patch.object(d.usb, "canReadLine", side_effect=[True, False]), \
+             patch.object(d.usb, "readLine", return_value=b"PRODUCT=4c5/128d/100"):
+            d.usb_event()
+        self.assertEqual(d.retry.interval(), 250)
+        d.pause()
+        self.assertFalse(d.retry.isActive())

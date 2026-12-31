@@ -1,6 +1,6 @@
 # ScanSnap S1300i on Ubuntu
 
-## Run the button listener
+## Installation and desktop app
 
 Complete the firmware setup below once. Install the runtime packages on Ubuntu.
 
@@ -8,6 +8,34 @@ Complete the firmware setup below once. Install the runtime packages on Ubuntu.
 sudo apt install sane-utils libsane1 python3 python3-pil poppler-utils python3-pyside6.qtwidgets \
     python3-opencv python3-numpy ocrmypdf tesseract-ocr-deu tesseract-ocr-eng \
     tesseract-ocr-osd fonts-dejavu-core
+./scansnap-desktop --install
+./scansnap-desktop --background
+```
+
+The installer adds ScanSnap to the current user's application launcher
+and login startup. Both entries point at this checkout. Repeat installation
+after moving it. To remove the entries, quit and remove
+`~/.local/share/applications/scansnap.desktop` and
+`~/.config/autostart/scansnap.desktop`.
+
+Use the tray menu or launch **ScanSnap** to open the existing settings
+window. Closing it leaves the listener running. Settings are saved in
+`~/.config/scansnap/settings.toml` and apply to the next document.
+**Pause automatic scanning** releases the USB device. **Open NAPS2**
+releases it before launching NAPS2 with the scanner firmware configuration.
+The previous monitoring state returns when that process exits. Close
+existing NAPS2 instances first. **Scan now** uses the normal PDF workflow.
+**Quit** waits for active processing to finish. Quitting while jammed
+leaves the session on disk for recovery.
+
+The desktop app can start with the scanner closed. It monitors USB events
+with udevadm and retries SANE every five seconds when unavailable.
+Only run one scanner client at a time. Quit the tray app before running
+the command-line listener, monitor or recovery commands below.
+
+## Standalone command-line listener
+
+```bash
 python3 scansnap.py
 ```
 

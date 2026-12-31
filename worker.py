@@ -36,8 +36,9 @@ class Control:
 
 if __name__ == "__main__":
     os.umask(0o077)
-    channel = sys.stdout
-    sys.stdout = sys.stderr
+    # Keep native SANE and child process output off the JSON pipe.
+    channel = os.fdopen(os.dup(sys.stdout.fileno()), "w")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     scansnap.status = report
     control = Control()
     try:

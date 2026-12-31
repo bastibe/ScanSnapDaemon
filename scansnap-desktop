@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(readlink -f "$0")")"
+python=/usr/bin/python3
+if [ -x .venv/bin/python ]; then
+    python="$PWD/.venv/bin/python"
+    export LD_LIBRARY_PATH="$PWD/.venv/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+if [ -n "${DISPLAY:-}" ]; then
+    export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
+fi
+exec "$python" tray.py "$@"
