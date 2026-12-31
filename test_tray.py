@@ -190,3 +190,26 @@ class TrayTest(unittest.TestCase):
             self.assertFalse(d.tray.icon().pixmap(24, 24).isNull())
             keys.add(d.tray.icon().cacheKey())
         self.assertEqual(len(keys), 5)
+
+    def test_duplicate_prompt_is_nonblocking_and_checks_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tray.Path(tmp)
+            match = {"old": str(root / "old.pdf"), "new": str(root / "new.pdf")}
+            for key in ("old", "new"):
+                path = tray.Path(match[key])
+                path.touch()
+                match[key + "_version"] = tray.version(path)
+            d = self.desktop
+            d.pending_reviews.extend([match, match])
+            d.next_review()
+            self.assertFalse(d.review.isModal())
+            d.review.close()
+            self.assertTrue(tray.Path(match["new"]).exists())
+            self.assertIsNotNone(d.review)
+            with patch.object(tray.QMessageBox, "exec", return_value=tray.QMessageBox.Yes), \
+                 patch.object(tray.QMessageBox, "warning"), patch.object(tray.subprocess, "run") as trash:
+                tray.Path(match["old"]).write_text("replaced")
+                d.review.trash()
+                trash.assert_not_called()
+                d.review.close()
+            self.assertIsNone(d.review)

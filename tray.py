@@ -21,6 +21,7 @@ from monitor import CONFIG
 from overlay import Overlay
 from scanner_icon import scanner_icon, state_for
 import inference
+from duplicates import version
 from output import (DEFAULT_PATTERN, DOCUMENT_PATTERN, DOCUMENT_FIELDS, TOKENS,
                     filename, needs_metadata)
 
@@ -73,6 +74,60 @@ class PromptEditor(QDialog):
         self.editor.insertPlainText(inference.DEFAULT_PROMPT)
 
 
+class DuplicateReview(QDialog):
+    """Offer a comparison without delaying the next scan or taking focus."""
+
+    def __init__(self, match):
+        super().__init__()
+        self.setWindowTitle("ScanSnap · Possible duplicate")
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.match = match
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("The text in these two scans is very similar. Both PDFs are saved."))
+        form = QFormLayout()
+        for title, key in (("Earlier PDF", "old"), ("New PDF", "new")):
+            path = Path(match[key])
+            button = QPushButton()
+            name = self.fontMetrics().elidedText(path.name, Qt.ElideMiddle, 390)
+            button.setText(name.replace("&", "&&"))
+            button.setToolTip(str(path))
+            button.clicked.connect(lambda checked=False, p=path:
+                                   QDesktopServices.openUrl(QUrl.fromLocalFile(str(p))))
+            form.addRow(title, button)
+        layout.addLayout(form)
+        layout.addWidget(QLabel("Click a filename to inspect it. Closing this window keeps both."))
+        buttons = QDialogButtonBox()
+        trash = buttons.addButton("Move new PDF to Trash…", QDialogButtonBox.ActionRole)
+        trash.setAutoDefault(False)
+        trash.clicked.connect(self.trash)
+        keep = buttons.addButton("Keep both", QDialogButtonBox.AcceptRole)
+        keep.setDefault(True)
+        keep.clicked.connect(self.accept)
+        layout.addWidget(buttons)
+
+    def trash(self):
+        new = Path(self.match["new"])
+        confirm = QMessageBox(QMessageBox.Question, "ScanSnap", "",
+                              QMessageBox.Yes | QMessageBox.Cancel, self)
+        confirm.setTextFormat(Qt.PlainText)
+        confirm.setText(f"Move the new scan to Trash?\n{new.name}")
+        confirm.setDefaultButton(QMessageBox.Cancel)
+        if confirm.exec() != QMessageBox.Yes:
+            return
+        try:
+            for key in ("new", "old"):
+                path = Path(self.match[key])
+                if path.is_symlink() or version(path) != self.match[key + "_version"]:
+                    raise ValueError("A file has changed since the comparison.")
+            subprocess.run(["gio", "trash", "--", str(new)], check=True,
+                           stderr=subprocess.DEVNULL)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            QMessageBox.warning(self, "ScanSnap", "Could not safely move the scan to Trash. "
+                                "Check both files in the scans folder.")
+            return
+        self.accept()
+
+
 class Desktop(QWidget):
     def __init__(self):
         super().__init__()
@@ -83,6 +138,11 @@ class Desktop(QWidget):
         self.output = Path(prefs.get("output", Path.home() / "Scans"))
         self.pattern = prefs.get("filename", DEFAULT_PATTERN)
         self.provider = prefs.get("naming", {})
+        self.check_duplicates = prefs.get("check_duplicates", True)
+        self.checker = QProcess(self)
+        self.checker.readyReadStandardOutput.connect(self.matches)
+        self.pending_reviews = []
+        self.review = None
         self.cleanup = prefs.get("cleanup", True)
         self.paused = self.busy = self.quitting = self.handoff = False
         self.saved = False
@@ -190,6 +250,8 @@ class Desktop(QWidget):
         layout.addLayout(form)
         self.paper = QCheckBox("Whiten paper and remove edge shadows")
         self.login = QCheckBox("Start automatically at login")
+        self.duplicates = QCheckBox("Check for duplicate PDFs in the save folder")
+        layout.addWidget(self.duplicates)
         layout.addWidget(self.paper)
         layout.addWidget(self.login)
         bottom = QHBoxLayout()
@@ -213,6 +275,7 @@ class Desktop(QWidget):
             self.provider_changed()
             self.models.setCurrentText(self.provider.get("model", ""))
             self.preview_name()
+            self.duplicates.setChecked(self.check_duplicates)
             self.paper.setChecked(self.cleanup)
             self.login.setChecked(AUTOSTART.exists())
         self.showNormal()
@@ -319,6 +382,7 @@ class Desktop(QWidget):
             PREFS.parent.mkdir(parents=True, exist_ok=True)
             data = f'output = {json.dumps(str(selected), ensure_ascii=False)}\n'
             data += f'filename = {json.dumps(pattern, ensure_ascii=False)}\n'
+            data += f'check_duplicates = {str(self.duplicates.isChecked()).lower()}\n'
             data += f'cleanup = {str(self.paper.isChecked()).lower()}\n'
             data += "\n[naming]\n"
             for key, value in options.items():
@@ -338,6 +402,10 @@ class Desktop(QWidget):
         self.provider = options
         self.secret.clear()
         self.cleanup = self.paper.isChecked()
+        self.check_duplicates = self.duplicates.isChecked()
+        if not self.check_duplicates:
+            self.checker.kill()
+            self.pending_reviews.clear()
         self.hide()
         if not self.busy and not self.paused and not self.handoff:
             self.release()
@@ -374,6 +442,7 @@ class Desktop(QWidget):
         if self.worker.state() != QProcess.NotRunning or self.paused or self.handoff or self.quitting:
             return
         self.retry.stop()
+        self.active_output = self.output
         self.worker.start("/usr/bin/python3", ["-u", str(ROOT / "worker.py"),
                                               str(self.output), str(self.cleanup), self.pattern, str(PREFS)])
 
@@ -396,12 +465,37 @@ class Desktop(QWidget):
             else:
                 self.jammed = title == "Paused"
                 self.saved = title == "PDF saved"
+                if self.saved and self.check_duplicates:
+                    self.check_pdf(self.active_output / detail)
                 self.busy = title in ("Scanning", "Processing", "OCR", "Saving PDF", "Naming", "Paused")
                 if self.jammed and self.quitting:
                     self.quit()
                     continue
                 self.update_state("Scan paused" if title == "Paused" else title)
                 self.overlay.report(title, detail, current, total, timeout)
+
+    def check_pdf(self, path):
+        if self.checker.state() == QProcess.NotRunning:
+            self.checker.start("/usr/bin/python3", [str(ROOT / "duplicates.py")])
+        self.checker.write((json.dumps(str(path)) + "\n").encode())
+
+    def matches(self):
+        while self.checker.canReadLine():
+            match = json.loads(bytes(self.checker.readLine()))
+            if self.check_duplicates:
+                self.pending_reviews.append(match)
+        self.next_review()
+
+    def next_review(self):
+        if self.review is None and self.pending_reviews:
+            self.review = DuplicateReview(self.pending_reviews.pop(0))
+            self.review.finished.connect(self.review_done)
+            self.review.show()
+
+    def review_done(self):
+        self.review.deleteLater()
+        self.review = None
+        self.next_review()
 
     def finished(self, code, exit_status):
         self.messages()
@@ -512,6 +606,8 @@ def main():
     tick.timeout.connect(lambda: None)
     tick.start(300)
     app.exec()
+    desktop.checker.kill()
+    desktop.checker.waitForFinished(1000)
     desktop.usb.kill()
     desktop.usb.waitForFinished(1000)
     server.close()

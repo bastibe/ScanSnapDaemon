@@ -50,6 +50,26 @@ to the logged-in user. The app does not mount shares or retry failed copies.
 After a delivery error, look for document.pdf in the retained .scanning-*
 directory. Files on other volumes may be visible while copying.
 
+## Duplicate detection
+
+The desktop app checks new PDFs against earlier PDFs directly in the same
+folder, even when their filenames differ. Disable **Check for duplicate PDFs
+in the save folder** in Settings to opt out. The check runs locally after
+saving, independently of AI naming, in a low-priority process. It caches
+file versions and text fingerprints in memory until disabled or restarted.
+The first check in a large folder can take longer.
+
+A possible duplicate opens a non-blocking comparison window. Click either
+filename to inspect it. Closing the window keeps both files. Moving the new
+scan to Trash requires confirmation and an unchanged pair of files. There
+is no permanent deletion fallback if the destination does not support Trash.
+
+Matching requires the same page count, at least 60 recognized letters or
+digits on every page, matching digit sequences, and high overlap of
+five-character text fragments on every corresponding page. This can miss
+handwriting, image-only pages and OCR errors in numbers. Matching text alone
+cannot establish that signatures, annotations or images are identical.
+
 ## Naming from the document
 
 Naming is off by default. Check **Use AI for document naming** and choose the filename
