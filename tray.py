@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout
 
 from monitor import CONFIG
 from overlay import Overlay
+from scanner_icon import scanner_icon, state_for
 import inference
 from output import (DEFAULT_PATTERN, DOCUMENT_PATTERN, DOCUMENT_FIELDS, TOKENS,
                     filename, needs_metadata)
@@ -349,14 +350,10 @@ class Desktop(QWidget):
         self.summary.setText(f"ScanSnap S1300i   ·   {text}")
         self.open_action.setText(f"Open ScanSnap · {text}")
         self.tray.setToolTip(self.summary.text())
-        name = "scanner-symbolic"
-        if self.paused or self.handoff:
-            name = "media-playback-pause-symbolic"
-        elif self.busy:
-            name = "dialog-warning-symbolic" if text == "Scan paused" else "document-save-symbolic"
-        elif not ready:
-            name = "network-offline-symbolic"
-        self.tray.setIcon(QIcon.fromTheme(name, QIcon.fromTheme("scanner")))
+        state = state_for(text, ready=ready, busy=self.busy, paused=self.paused or self.handoff)
+        if state != getattr(self, "icon_state", None):
+            self.icon_state = state
+            self.tray.setIcon(scanner_icon(state))
         self.manual.setEnabled(ready and loaded)
         self.pause_action.setText("Resume automatic scanning" if self.paused else "Pause automatic scanning")
         self.pause_action.setEnabled(not self.busy and not self.handoff)

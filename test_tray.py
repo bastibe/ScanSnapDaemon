@@ -176,3 +176,17 @@ class TrayTest(unittest.TestCase):
         self.desktop.open_action.trigger()
         self.assertTrue(self.desktop.isVisible())
         self.desktop.hide()
+
+    def test_scanner_icons(self):
+        d = self.desktop
+        keys = set()
+        for text, expected in [("Scanner unavailable", "closed"), ("Ready", "ready"),
+                               ("Scanning", "processing"), ("OCR", "processing"),
+                               ("Scan paused", "warning"), ("Paused", "paused")]:
+            d.paused = text == "Paused"
+            d.busy = text in ("Scanning", "OCR", "Scan paused")
+            d.update_state(text, ready=text == "Ready")
+            self.assertEqual(d.icon_state, expected)
+            self.assertFalse(d.tray.icon().pixmap(24, 24).isNull())
+            keys.add(d.tray.icon().cacheKey())
+        self.assertEqual(len(keys), 5)
