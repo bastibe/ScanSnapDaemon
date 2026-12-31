@@ -1,0 +1,191 @@
+# ScanSnap S1300i on Ubuntu
+
+## Run the button listener (milestone 1)
+
+Complete the firmware setup below once. Install the runtime packages on Ubuntu.
+
+```bash
+sudo apt install sane-utils libsane1 python3 python3-pil poppler-utils python3-pyside6.qtwidgets
+python3 scansnap.py
+```
+
+Open the S1300i before launching. The program finds the user configuration
+below automatically unless SANE_CONFIG_DIR is already set. Close other
+scanner clients including monitor.py. Load paper and press the blue button.
+Each batch produces a timestamped PDF in ~/Scans. Ctrl+C stops the listener.
+Use `--once` for one document or `--output DIRECTORY` to change the destination.
+The output filesystem needs hard link support for atomic publication.
+
+Each sheet produces two pages at 300 dpi in color, including blank backs.
+Width is set for A4 and height is automatic. This first version keeps the
+original orientation. It does not yet crop, deskew, OCR or filter pages.
+It finishes immediately when the feeder is empty. On a scan error it exits
+and leaves raw pages in the printed hidden .scanning-* directory for manual
+recovery. Check free space first (roughly 60 MB per duplex A4 sheet plus
+temporary PDF files). These directories can contain sensitive documents.
+
+### Desktop feedback
+
+On a desktop the listener launches a separate PySide6 process. Its small
+click-through window appears at the bottom right of the primary screen
+via X11 or XWayland. Native Wayland placement depends on the compositor.
+When the feeder is running, the window counts completed sides, not physical
+sheets. The PDF stage shows progress against the known page count.
+In continuous mode the ready message appears after SANE reopens the
+device. In one-shot mode the window reports the saved file and exits.
+Use `--no-overlay` to run without Qt. Scanning continues if the UI exits.
+
+The system Qt package above suffices. For local development the launcher
+prefers .venv/bin/python for the overlay if present. Install PySide6-Essentials
+in that environment if you use it.
+
+Run `python3 -m unittest` for tests without hardware.
+
+## Check the connection
+
+Open the feeder and plug in the USB data cable. No paper is needed for discovery.
+On Ubuntu 26.10, install the tools and check the vendor and product ID.
+
+```bash
+sudo apt install sane-utils libsane1 usbutils unshield python3 curl
+lsusb -d 04c5:128d
+grep -x epjitsu /etc/sane.d/dll.conf
+grep -B1 '0x128d' /etc/sane.d/epjitsu.conf
+```
+
+The expected backend is epjitsu. The S1300i uses 1300i_0D12.nal.
+The S1300 without the i uses a different firmware file. USB enumeration
+alone works without firmware. SANE needs the file available even after a reboot.
+
+## Extract the firmware
+
+PFU lists [ScanSnap Home 4.1.0 under end-of-support scanners](https://www.pfu.ricoh.com/imaging/ssacc/en/sshoffline.html).
+Use Python 3.11 or newer. Start in this repository. Use a fresh directory with at least 6 GB free.
+The extraction helper reads nested InstallShield cabinets with unshield.
+It never launches the Windows executables. Keep the vendor binaries outside Git.
+
+```bash
+helper="$PWD/extract_firmware.py"
+work=$(mktemp -d)
+cd "$work"
+curl -fLO https://origin.pfultd.com/downloads/ss/sshinst/w-410/WinSSHOfflineInstaller_4_1_0.exe
+python3 "$helper" WinSSHOfflineInstaller_4_1_0.exe
+sha256sum 1300i_0D12.nal
+```
+
+## Install for this user
+
+From the same directory, configure a dedicated SANE search path.
+This limits the test to the epjitsu backend and leaves /etc untouched.
+
+```bash
+config="$HOME/.local/share/scansnap/sane"
+install -Dm644 1300i_0D12.nal "$config/1300i_0D12.nal"
+printf 'epjitsu\n' > "$config/dll.conf"
+printf 'firmware %s/1300i_0D12.nal\nusb 0x04c5 0x128d\n' "$config" > "$config/epjitsu.conf"
+```
+
+In each new shell, set the variable before using scanimage or launching a scanner app.
+
+```bash
+export SANE_CONFIG_DIR="$HOME/.local/share/scansnap/sane"
+scanimage -L
+scanimage -A
+```
+
+## Optional system-wide installation
+
+If the paths in the first check match, this single command from the extraction
+directory makes the firmware available through Ubuntu's default configuration.
+No custom environment variable is needed with this approach.
+
+```bash
+sudo install -Dm644 1300i_0D12.nal /usr/share/sane/epjitsu/1300i_0D12.nal
+unset SANE_CONFIG_DIR
+scanimage -L
+```
+
+## Observations on this S1300i
+
+The two firmware copies under x86_comp and x64_comp matched byte for byte.
+The file is 65,793 bytes. These SHA-256 values identify the files tested here,
+not independently published manufacturer signatures.
+
+```text
+176b61dd3c122c6766b2bcf78788bd03a5c1945de5d11eb392fb1b5d805057a9  WinSSHOfflineInstaller_4_1_0.exe
+cbea48c6cee675c2ea970944b49b805d665ee659f753a50b83c176973f507591  1300i_0D12.nal
+```
+
+SANE reported ADF Front, ADF Back and ADF Duplex. Modes are Lineart,
+Gray and Color. The exposed range is 50–600 dpi. Defaults are 300 dpi,
+Lineart, ADF Front and a fixed 292.062 mm page height. Set page height to
+0 for automatic length detection. Device numbers can change on reconnect.
+
+The hardware sensors are scan, page-loaded, top-edge, cover-open and
+power-save. There is no dedicated double-feed sensor in the option list.
+
+## Test the button without scanning
+
+From this repository, run the following and press the button once.
+
+```bash
+SANE_CONFIG_DIR="$HOME/.local/share/scansnap/sane" python3 monitor.py
+```
+
+Look for scan changing from 0 to 1. The monitor polls the SANE options
+every 100 ms. Stop with Ctrl+C before starting another scanner client.
+
+One physical press produced scan 0 → 1 → 0 on this unit. The power-save
+sensor also changed to 1 shortly afterward. No images were acquired.
+Duplex output, automatic length detection and recovery after opening the
+cover still need testing with paper.
+
+## Duplex acquisition tests
+
+On this installation, scanimage with --page-height 0 and --format=png
+aborted on the first side with libpng reporting "No IDATs written into file".
+The .png.part file was invalid. The scanner briefly disappeared from SANE,
+then became accessible again with top-edge active. Treat partial files as
+incomplete and check the paper path before retrying.
+
+Working command for two sheets in a fresh directory, with SANE_CONFIG_DIR
+set as above. Request a fifth side to exercise the empty feeder.
+
+```bash
+umask 077
+scanimage --source 'ADF Duplex' --mode Color --resolution 300 \
+  --page-width 210 --page-height 0 --format=pnm \
+  --batch='side-%02d.pnm' --batch-count=5 -v
+```
+
+All four RGB images decoded. Both pairs came out front then back,
+2480 × 3588 and 2480 × 3738 respectively. Auto height leaves extra
+border, especially on the reverse. The fifth request returned status 7
+(NO_DOCS) and both page-loaded and top-edge cleared. Treat that as
+normal batch completion after successful captures. These test sheets
+were upside down. The fourth side showed bleed-through and folds.
+
+## Interrupted duplex batch
+
+Opening the chute as the second sheet started caused sane_read to return
+status 9 (I/O error). A separate scanimage -A reported cover-open=yes.
+The batch summary counted three sides, including the failed one. Only
+two files existed. Both decoded and matched the first sheet from the
+uninterrupted run. Count validated, complete duplex pairs before resuming.
+Check the sensors after an I/O error because status 9 alone is ambiguous.
+
+After clearing the path, closing the chute and reloading only the second
+sheet, run in the same directory with sides 01 and 02 already saved
+and no files numbered 03 or higher.
+
+```bash
+scanimage --source 'ADF Duplex' --mode Color --resolution 300 \
+  --page-width 210 --page-height 0 --format=pnm \
+  --batch='side-%02d.pnm' --batch-start=3 --batch-count=3 -v
+```
+
+The new process saved sides 03 and 04, then returned 7 (empty feeder).
+No power cycle was needed. Comparing grayscale thumbnails against the
+uninterrupted scan showed all four sides matched in order. This tests a
+manual cover interruption. A mechanical jam or undetected double feed
+may still require the operator to review the last completed sheet.
