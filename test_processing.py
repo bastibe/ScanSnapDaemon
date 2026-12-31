@@ -2,7 +2,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from processing import prepare, trim_tail
+from processing import prepare, trim_tail, whiten
 
 
 class PageTest(unittest.TestCase):
@@ -26,3 +26,20 @@ class PageTest(unittest.TestCase):
     def test_faint_reverse_print(self):
         self.draw.text((120, 110), "bleed through", fill=(240, 240, 240))
         self.assertIsNone(prepare(self.page))
+
+    def test_tinted_paper_and_ink(self):
+        image = Image.new("RGB", (600, 900), (211, 199, 183))
+        pen = ImageDraw.Draw(image)
+        pen.line((100, 100, 500, 100), fill=(20, 40, 160), width=5)
+        pen.line((100, 200, 500, 200), fill=(40, 40, 40), width=4)
+        result = whiten(image)
+        self.assertEqual(result.getpixel((300, 400)), (255, 255, 255))
+        red, green, blue = result.getpixel((300, 100))
+        self.assertGreater(blue - red, 100)
+        self.assertLess(max(result.getpixel((300, 200))), 80)
+
+    def test_gray_shadow(self):
+        image = Image.linear_gradient("L").point(lambda x: 180 + x // 5)
+        result = whiten(image)
+        self.assertEqual(result.mode, "L")
+        self.assertEqual(result.getextrema(), (255, 255))

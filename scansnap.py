@@ -14,7 +14,7 @@ import tempfile
 from PIL import Image
 
 from monitor import events
-from processing import prepare
+from processing import prepare, whiten
 
 
 class Status:
@@ -106,7 +106,7 @@ def recognize(image):
     return page
 
 
-def process(sides, work):
+def process(sides, work, cleanup):
     images = []
     for index, side in enumerate(sides):
         status("Processing", f"Processing page {index + 1} of {len(sides)}", index, len(sides))
@@ -117,6 +117,8 @@ def process(sides, work):
                 print(f"Skipping blank side {index + 1}", flush=True)
                 continue
             jpeg = work / f"page-{index}.jpg"
+            if cleanup:
+                image = whiten(image)
             image.save(jpeg, dpi=(300, 300), quality=85)
             images.append(jpeg)
     if not images:
@@ -133,10 +135,10 @@ def process(sides, work):
     return [job.result() for job in jobs]
 
 
-def publish(sides, work, stamp):
+def publish(sides, work, stamp, cleanup=True):
     if not sides or len(sides) % 2:
         raise ValueError("Expected complete duplex pairs")
-    pages = process(sides, work)
+    pages = process(sides, work, cleanup)
     status("Saving PDF", "Checking document…", len(pages), len(pages))
     pdf = work / "document.pdf"
     subprocess.run(["pdfunite", *pages, pdf], check=True)
@@ -156,14 +158,14 @@ def publish(sides, work, stamp):
             number += 1
 
 
-def scan(output, saved=None):
+def scan(output, saved=None, cleanup=True):
     device = wait_for_button(saved)
     stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
     work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=output))
     print("Scanning into", work, flush=True)
     try:
         sides = capture(device, work)
-        destination = publish(sides, work, stamp)
+        destination = publish(sides, work, stamp, cleanup)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise
@@ -177,6 +179,8 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="Exit after one document")
     parser.add_argument("--output", type=Path, default=Path.home() / "Scans")
     parser.add_argument("--no-overlay", action="store_true", help="Run without desktop feedback")
+    parser.add_argument("--keep-background", action="store_true",
+                        help="Disable paper whitening and edge masking")
     args = parser.parse_args()
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -185,7 +189,7 @@ if __name__ == "__main__":
     saved = None
     try:
         while True:
-            saved = scan(args.output.resolve(), saved)
+            saved = scan(args.output.resolve(), saved, cleanup=not args.keep_background)
             if args.once:
                 status("PDF saved", saved, timeout=4000)
                 break

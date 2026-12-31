@@ -25,6 +25,11 @@ without substantial color to grayscale. It uses local OCRmyPDF and
 Tesseract for orientation, deskewing and German and English search text.
 Up to three pages run concurrently. Output stays in feeder order.
 
+Paper whitening runs before OCR. It estimates the background locally,
+reduces bleed-through and masks the outer 1 mm of full-size scans.
+Use `python3 scansnap.py --keep-background` for photographs, pale inks
+or content at the edge. This disables whitening and edge masking only.
+
 Blank and color detection are heuristics tuned on the S1300i. The analysis
 ignores about 6 mm at each side and 3 mm at the top and bottom to avoid
 roller shadows. Faint or marginal marks may be missed. Check important

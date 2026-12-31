@@ -47,3 +47,30 @@ def prepare(image):
             and np.count_nonzero(gray < 125) < 100):
         return None
     return image.convert("L")
+
+
+def whiten(image):
+    """Estimate the local paper color and map it to white before OCR."""
+    pixels = np.asarray(image)
+    # Estimate illumination at 75 dpi. Closing fills in text strokes so
+    # ink doesn't darken the paper estimate. Use separate RGB channels
+    # to compensate for the scanner's color cast on nominally white paper.
+    small = cv.resize(pixels, (max(1, image.width // 4), max(1, image.height // 4)),
+                      interpolation=cv.INTER_AREA)
+    paper = cv.morphologyEx(small, cv.MORPH_CLOSE, np.ones((13, 13), np.uint8))
+    # Follow narrow fold shadows more closely than the text-scale estimate.
+    nearby = cv.morphologyEx(small, cv.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    paper = cv.addWeighted(paper, 0.6, nearby, 0.4, 0)
+    paper = cv.GaussianBlur(paper, (7, 7), 0)
+    # Avoid treating large dark graphics as paper.
+    paper = np.maximum(paper, 170)
+    paper = cv.resize(paper, image.size, interpolation=cv.INTER_LINEAR)
+    normalized = cv.divide(pixels, paper, scale=255)
+    # A soft white point suppresses bleed-through without binarizing ink.
+    curve = np.clip((np.arange(256) - 12) * 255 / (216 - 12), 0, 255)
+    clean = cv.LUT(normalized, curve.astype(np.uint8))
+    # Mask the outer millimeter of roller shadow without changing page size.
+    if min(image.size) >= 1000:
+        clean[:12] = clean[-12:] = 255
+        clean[:, :12] = clean[:, -12:] = 255
+    return Image.fromarray(clean)
