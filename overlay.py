@@ -4,52 +4,42 @@ import os
 import sys
 
 from PySide6.QtCore import QSocketNotifier, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QLabel, QProgressBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QProgressBar, QVBoxLayout
 
 
-class Overlay(QWidget):
+class Overlay(QFrame):
     def __init__(self):
         super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint |
                          Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setWindowTitle("ScanSnap status")
-        self.setFixedWidth(326)
-        self.setStyleSheet("""
-            QWidget#panel {background:#19232e; border:1px solid #42505d; border-radius:14px;}
-            QLabel {color:#ced9e4; font-size:14px;}
-            QLabel#brand {color:#69decb; font-size:11px; font-weight:700; letter-spacing:2px;}
-            QLabel#title {color:white; font-size:19px; font-weight:600;}
-            QProgressBar {background:#364955; border:0; border-radius:2px;}
-            QProgressBar::chunk {background:#69decb; border-radius:2px;}
-        """)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        panel = QWidget()
-        panel.setObjectName("panel")
-        outer.addWidget(panel)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(20, 16, 20, 18)
-        layout.setSpacing(6)
-        self.title = QLabel()
-        self.detail = QLabel()
-        for label, name in [(QLabel("SCANSNAP"), "brand"), (self.title, "title"),
-                            (self.detail, "detail")]:
-            label.setObjectName(name)
-            label.setTextFormat(Qt.PlainText)
-            layout.addWidget(label)
+        self.setWindowTitle("ScanSnap")
+        self.setFrameShape(QFrame.Box)
+        self.setFrameShadow(QFrame.Plain)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 11, 16, 11)
+        self.label = QLabel()
+        self.label.setTextFormat(Qt.PlainText)
+        self.label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.label)
+        self.label.setMinimumWidth(self.fontMetrics().horizontalAdvance("Saving PDF, page 100 of 100"))
         self.bar = QProgressBar()
-        self.bar.setFixedHeight(4)
         self.bar.setTextVisible(False)
-        layout.addSpacing(6)
+        self.bar.setFixedHeight(8)
         layout.addWidget(self.bar)
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.hide)
 
     def report(self, title, detail, current, total, timeout):
         self.timer.stop()
-        self.title.setText(title)
-        self.detail.setText(self.detail.fontMetrics().elidedText(detail, Qt.ElideRight, 282))
+        if title == "Scanning":
+            text = detail if detail.endswith("scanned") else "Scanning…"
+        elif title == "Saving PDF":
+            text = f"Saving PDF, page {current + 1} of {total}" if current < total else "Checking PDF…"
+        elif title in ("Ready for next document", "PDF saved"):
+            text = title
+        else:
+            text = f"{title} — {detail}"
+        self.label.setText(self.label.fontMetrics().elidedText(text, Qt.ElideRight, 420))
         self.bar.setVisible(not timeout)
         self.bar.setRange(0, total)
         self.bar.setValue(current)

@@ -32,7 +32,7 @@ via X11 or XWayland. Native Wayland placement depends on the compositor.
 When the feeder is running, the window counts completed sides, not physical
 sheets. The PDF stage shows progress against the known page count.
 In continuous mode the ready message appears after SANE reopens the
-device. In one-shot mode the window reports the saved file and exits.
+device. In one-shot mode the window confirms the save and exits.
 Use `--no-overlay` to run without Qt. Scanning continues if the UI exits.
 
 The system Qt package above suffices. For local development the launcher

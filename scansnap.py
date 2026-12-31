@@ -28,7 +28,7 @@ class Status:
             env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(local), env.get("LD_LIBRARY_PATH")]))
         self.process = subprocess.Popen(
             [python if python.exists() else sys.executable, Path(__file__).with_name("overlay.py")],
-            stdin=subprocess.PIPE, text=True, env=env)
+            stdin=subprocess.PIPE, text=True, env=env, start_new_session=True)
 
     def __call__(self, title, detail, current=0, total=0, timeout=0):
         if self.process:
