@@ -1,9 +1,10 @@
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 import scansnap
 
@@ -19,15 +20,30 @@ class ScanTest(unittest.TestCase):
     def test_pdf_and_collision(self):
         existing = self.output / "test.pdf"
         existing.write_bytes(b"previous")
-        sides = []
-        for color in ("red", "green", "blue", "white"):
-            side = self.work / f"{color}.pnm"
-            Image.new("RGB", (300, 450), color).save(side)
-            sides.append(side)
+        front = Image.new("RGB", (1600, 1800), "white")
+        draw = ImageDraw.Draw(front)
+        font = ImageFont.truetype("DejaVuSans.ttf", 36)
+        for i in range(24):
+            draw.text((100, 100 + 60 * i), f"Document number {i}. Please keep this receipt for your records.",
+                      fill="black", font=font)
+        sides = [self.work / "front.pnm", self.work / "back.pnm"]
+        front.rotate(178, fillcolor="white").save(sides[0])
+        Image.new("RGB", front.size, "white").save(sides[1])
         pdf = scansnap.publish(sides, self.work, "test")
         self.assertEqual(pdf.name, "test (2).pdf")
         self.assertEqual(existing.read_bytes(), b"previous")
-        self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
+        text = subprocess.check_output(["pdftotext", pdf, "-"])
+        self.assertEqual(text.count(b"\f"), 1)
+        self.assertIn(b"receipt", text.lower())
+
+    def test_all_blank_preserves_originals(self):
+        sides = [self.work / "front.pnm", self.work / "back.pnm"]
+        for side in sides:
+            Image.new("RGB", (300, 450), "white").save(side)
+        with self.assertRaisesRegex(ValueError, "blank"):
+            scansnap.publish(sides, self.work, "test")
+        self.assertTrue(all(side.exists() for side in sides))
+        self.assertFalse(list(self.output.glob("*.pdf")))
 
     def test_incomplete(self):
         for sides in ([], [Path("one.pnm")]):

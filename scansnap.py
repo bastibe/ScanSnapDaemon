@@ -1,5 +1,6 @@
-"""Milestone 1: one button press, one duplex batch, one PDF."""
+"""One button press, one searchable duplex PDF."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing
 from datetime import datetime
 import json
@@ -13,6 +14,7 @@ import tempfile
 from PIL import Image
 
 from monitor import events
+from processing import prepare
 
 
 class Status:
@@ -94,24 +96,53 @@ def capture(device, work):
     return sorted(work.glob("side-*.pnm"))
 
 
+def recognize(image):
+    page = image.with_suffix(".pdf")
+    subprocess.run([
+        "ocrmypdf", "--quiet", "--jobs", "1", "--language", "deu+eng",
+        "--rotate-pages", "--rotate-pages-threshold", "6", "--deskew",
+        "--output-type", "pdf", "--optimize", "1", image, page,
+    ], check=True, env=dict(os.environ, OMP_THREAD_LIMIT="1"))
+    return page
+
+
+def process(sides, work):
+    images = []
+    for index, side in enumerate(sides):
+        status("Processing", f"Processing page {index + 1} of {len(sides)}", index, len(sides))
+        with Image.open(side) as source:
+            source.load()
+            image = prepare(source)
+            if image is None:
+                print(f"Skipping blank side {index + 1}", flush=True)
+                continue
+            jpeg = work / f"page-{index}.jpg"
+            image.save(jpeg, dpi=(300, 300), quality=85)
+            images.append(jpeg)
+    if not images:
+        raise ValueError("All sides appear blank. Originals retained.")
+
+    total = len(images)
+    status("OCR", f"Recognizing text, 0 of {total}", 0, total)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(recognize, image) for image in images]
+        for done, job in enumerate(as_completed(jobs), start=1):
+            job.result()
+            status("OCR", f"Recognizing text, {done} of {total}", done, total)
+    # Workers can finish out of order. Assemble in feeder order.
+    return [job.result() for job in jobs]
+
+
 def publish(sides, work, stamp):
     if not sides or len(sides) % 2:
         raise ValueError("Expected complete duplex pairs")
-    pages = []
-    for index, side in enumerate(sides):
-        status("Saving PDF", f"Page {index + 1} of {len(sides)}", index, len(sides))
-        page = work / f"page-{index}.pdf"
-        with Image.open(side) as image:
-            image.load()
-            image.save(page, resolution=300, quality=92, subsampling=0)
-        pages.append(page)
-    # Keep memory use independent of the number of uncompressed images.
-    status("Saving PDF", "Checking document…", len(sides), len(sides))
+    pages = process(sides, work)
+    status("Saving PDF", "Checking document…", len(pages), len(pages))
     pdf = work / "document.pdf"
     subprocess.run(["pdfunite", *pages, pdf], check=True)
     info = subprocess.check_output(["pdfinfo", pdf], env=dict(os.environ, LC_ALL="C"),
                                    text=True)
-    if f"Pages: {len(sides)}" not in [" ".join(line.split()) for line in info.splitlines()]:
+    if f"Pages: {len(pages)}" not in [" ".join(line.split()) for line in info.splitlines()]:
         raise RuntimeError("Unexpected PDF page count")
     # Same filesystem, atomic publication without overwriting existing scans.
     number = 1
@@ -136,7 +167,7 @@ def scan(output, saved=None):
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise
-    print(f"Saved {len(sides)} sides to {destination}", flush=True)
+    print(f"Scanned {len(sides)} sides. Saved {destination}", flush=True)
     shutil.rmtree(work)
     return destination.name
 

@@ -1,11 +1,13 @@
 # ScanSnap S1300i on Ubuntu
 
-## Run the button listener (milestone 1)
+## Run the button listener
 
 Complete the firmware setup below once. Install the runtime packages on Ubuntu.
 
 ```bash
-sudo apt install sane-utils libsane1 python3 python3-pil poppler-utils python3-pyside6.qtwidgets
+sudo apt install sane-utils libsane1 python3 python3-pil poppler-utils python3-pyside6.qtwidgets \
+    python3-opencv python3-numpy ocrmypdf tesseract-ocr-deu tesseract-ocr-eng \
+    tesseract-ocr-osd fonts-dejavu-core
 python3 scansnap.py
 ```
 
@@ -16,10 +18,18 @@ Each batch produces a timestamped PDF in ~/Scans. Ctrl+C stops the listener.
 Use `--once` for one document or `--output DIRECTORY` to change the destination.
 The output filesystem needs hard link support for atomic publication.
 
-Each sheet produces two pages at 300 dpi in color, including blank backs.
-Width is set for A4 and height is automatic. This first version keeps the
-original orientation. It does not yet crop, deskew, OCR or filter pages.
-It finishes immediately when the feeder is empty. On a scan error it exits
+The scanner captures both sides at 300 dpi in color with A4 width and
+automatic length. When the feeder empties, the listener trims detected
+trailing scanner backing, skips likely blank sides and converts pages
+without substantial color to grayscale. It uses local OCRmyPDF and
+Tesseract for orientation, deskewing and German and English search text.
+Up to three pages run concurrently. Output stays in feeder order.
+
+Blank and color detection are heuristics tuned on the S1300i. The analysis
+ignores about 6 mm at each side and 3 mm at the top and bottom to avoid
+roller shadows. Faint or marginal marks may be missed. Check important
+documents before discarding paper. Sparse text may not trigger rotation.
+If every side looks blank or processing fails, the listener exits
 and leaves raw pages in the printed hidden .scanning-* directory for manual
 recovery. Check free space first (roughly 60 MB per duplex A4 sheet plus
 temporary PDF files). These directories can contain sensitive documents.
@@ -30,7 +40,7 @@ On a desktop the listener launches a separate PySide6 process. Its small
 click-through window appears at the bottom right of the primary screen
 via X11 or XWayland. Native Wayland placement depends on the compositor.
 When the feeder is running, the window counts completed sides, not physical
-sheets. The PDF stage shows progress against the known page count.
+sheets. Processing counts all sides. OCR progress counts only retained pages.
 In continuous mode the ready message appears after SANE reopens the
 device. In one-shot mode the window confirms the save and exits.
 Use `--no-overlay` to run without Qt. Scanning continues if the UI exits.
