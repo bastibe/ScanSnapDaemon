@@ -27,6 +27,10 @@ class NamingTest(unittest.TestCase):
     def test_opt_in_and_fallback(self, extract):
         for config, pattern in [(None, DOCUMENT_PATTERN), (self.config, DEFAULT_PATTERN)]:
             self.assertEqual(document_name(None, pattern, self.now, config), "2026-06-18 123456.pdf")
+        disabled = dict(self.config, enabled=False)
+        self.assertEqual(document_name(None, DOCUMENT_PATTERN, self.now, disabled),
+                         "2026-06-18 123456.pdf")
+        self.assertEqual(document_name(None, "Letter {year}", self.now, disabled), "Letter 2026.pdf")
         extract.assert_not_called()
         extract.side_effect = TimeoutError
         self.assertEqual(document_name(None, DOCUMENT_PATTERN, self.now, self.config),

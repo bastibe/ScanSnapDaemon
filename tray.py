@@ -148,11 +148,13 @@ class Desktop(QWidget):
         self.preview = QLabel()
         self.preview.setTextFormat(Qt.PlainText)
         form.addRow("Example", self.preview)
+        self.naming_enabled = QCheckBox("Use AI for document naming")
+        form.addRow(self.naming_enabled)
         self.service = QComboBox()
-        for label, key in [("Off", "off"), ("Hetzner Inference", "hetzner"),
+        for label, key in [("Hetzner Inference", "hetzner"),
                            ("Local server", "local")]:
             self.service.addItem(label, key)
-        form.addRow("Document naming", self.service)
+        form.addRow("Provider", self.service)
         self.local_url = QLineEdit()
         form.addRow("Local API URL", self.local_url)
         self.secret = QLineEdit()
@@ -180,7 +182,9 @@ class Desktop(QWidget):
         form.addRow(self.notice)
         self.form = form
         self.model_row = model_row
+        self.service.currentIndexChanged.connect(self.models.clear)
         self.service.currentIndexChanged.connect(self.provider_changed)
+        self.naming_enabled.toggled.connect(self.provider_changed)
         layout.addLayout(form)
         self.paper = QCheckBox("Whiten paper and remove edge shadows")
         self.login = QCheckBox("Start automatically at login")
@@ -196,6 +200,8 @@ class Desktop(QWidget):
 
     def settings(self):
         if not self.isVisible():
+            configured = self.provider.get("provider") in ("hetzner", "local")
+            self.naming_enabled.setChecked(configured and self.provider.get("enabled", True))
             self.prompt = self.provider.get("prompt", "")
             self.location.setText(str(self.output))
             self.pattern_box.setCurrentText(self.pattern)
@@ -219,14 +225,16 @@ class Desktop(QWidget):
         dialog.deleteLater()
 
     def provider_changed(self):
-        provider = self.service.currentData()
+        enabled = self.naming_enabled.isChecked()
+        provider = self.service.currentData() if enabled else "off"
+        self.form.setRowVisible(self.service, enabled)
         self.form.setRowVisible(self.secret, provider == "hetzner")
         self.form.setRowVisible(self.local_url, provider == "local")
         self.form.setRowVisible(self.edit_prompt, provider != "off")
         self.form.setRowVisible(self.model_row, provider != "off")
-        self.models.clear()
+        self.preview_name()
         if provider == "off":
-            self.notice.setText("Choose a provider to use {document_date}, {sender} or {subject}.")
+            self.notice.setText("No text is sent. Patterns with document fields use the scan timestamp instead.")
         else:
             where = "Hetzner" if provider == "hetzner" else "the local server"
             self.notice.setText(f"Using document fields sends up to 16,000 characters of OCR text "
@@ -236,9 +244,10 @@ class Desktop(QWidget):
     def options(self):
         provider = self.service.currentData()
         local = self.local_url.text().strip() if provider == "local" else inference.LOCAL
-        if provider != "off":
+        if self.naming_enabled.isChecked():
             inference.endpoint(provider, local)
-        return dict(provider=provider, local=local, model=self.models.currentText().strip())
+        return dict(enabled=self.naming_enabled.isChecked(), provider=provider, local=local,
+                    model=self.models.currentText().strip())
 
     def load_models(self):
         try:
@@ -246,7 +255,7 @@ class Desktop(QWidget):
         except ValueError as error:
             QMessageBox.warning(self, "ScanSnap", str(error))
             return
-        if options["provider"] == "hetzner":
+        if options["enabled"] and options["provider"] == "hetzner":
             options["key"] = self.secret.text().strip()
         self.fetch.setEnabled(False)
         self.lookup.start("/usr/bin/python3", [str(ROOT / "inference.py"), "models"])
@@ -272,7 +281,10 @@ class Desktop(QWidget):
 
     def preview_name(self):
         try:
-            text = filename(self.pattern_box.currentText(), datetime.now(),
+            pattern = self.pattern_box.currentText()
+            if not self.naming_enabled.isChecked() and needs_metadata(pattern):
+                pattern = DEFAULT_PATTERN
+            text = filename(pattern, datetime.now(),
                             dict(date="2026-03-19", sender="Muster GmbH", subject="Rechnung"))
         except ValueError as error:
             text = str(error)
@@ -294,9 +306,9 @@ class Desktop(QWidget):
             options = self.options()
             if self.prompt:
                 options["prompt"] = self.prompt
-            if needs_metadata(pattern) and (options["provider"] == "off" or not options["model"]):
+            if options["enabled"] and needs_metadata(pattern) and not options["model"]:
                 raise ValueError("Choose a naming provider and model, or use a date-only pattern.")
-            if options["provider"] == "hetzner":
+            if options["enabled"] and options["provider"] == "hetzner":
                 result = subprocess.run(["/usr/bin/python3", str(ROOT / "inference.py"), "save"],
                                         input=json.dumps({"key": self.secret.text().strip()}),
                                         text=True, capture_output=True, timeout=30)

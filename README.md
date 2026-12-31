@@ -50,14 +50,16 @@ directory. Files on other volumes may be visible while copying.
 
 ## Naming from the document
 
-Naming is off by default. In the desktop settings choose the filename
+Naming is off by default. Check **Use AI for document naming** and choose the filename
 preset `{document_date} {sender} - {subject}` or edit it. The preview
 uses fictional examples. Select **Hetzner Inference**, paste the Inference
 token, click **Load models**, select a chat model and save. This requires
 `python3-gi` and `gir1.2-secret-1` on Ubuntu. The token is stored in
 GNOME Keyring as ScanSnap · Hetzner Inference. Clear the stored entry in
-Passwords and Keys to remove the credential. Switching naming off stops
-requests without deleting the token. Use a scan-time pattern when off.
+Passwords and Keys to remove the credential. Uncheck **Use AI for document naming** and save to stop requests for
+new scans. Your model, prompt, token and filename pattern are retained.
+Patterns containing document fields temporarily use the scan timestamp.
+Other patterns continue to work unchanged.
 
 Use **Edit prompt…** under Document naming to change the extraction
 instructions for either provider. Confirm with **OK**, then **Save**.

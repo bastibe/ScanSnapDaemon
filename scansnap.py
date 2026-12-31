@@ -264,6 +264,8 @@ def process(sides, work, cleanup):
 def document_name(pdf, pattern, when, config):
     if not needs_metadata(pattern):
         return filename(pattern, when)
+    if config and not config.get("enabled", True):
+        return filename(DEFAULT_PATTERN, when)
     if config and config.get("provider") in ("hetzner", "local") and config.get("model"):
         status("Naming", "Reading document details…")
         try:

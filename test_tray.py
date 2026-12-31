@@ -107,6 +107,7 @@ class TrayTest(unittest.TestCase):
                 d.settings()
                 d.location.setText(tmp)
                 d.pattern_box.setCurrentText(tray.DOCUMENT_PATTERN)
+                d.naming_enabled.setChecked(True)
                 d.service.setCurrentIndex(d.service.findData("hetzner"))
                 d.secret.setText("test-token")
                 d.models.setCurrentText("example-model")
@@ -118,6 +119,17 @@ class TrayTest(unittest.TestCase):
                 d.settings()
                 self.assertEqual(d.models.currentText(), "example-model")
                 self.assertFalse(d.secret.text())
+                d.naming_enabled.setChecked(False)
+                self.assertNotIn("Muster", d.preview.text())
+                save.reset_mock()
+                d.save()
+                save.assert_not_called()
+                self.assertFalse(tray.tomllib.loads(tray.PREFS.read_text())["naming"]["enabled"])
+                d.settings()
+                self.assertFalse(d.naming_enabled.isChecked())
+                d.naming_enabled.setChecked(True)
+                self.assertEqual(d.models.currentText(), "example-model")
+                self.assertIn("Muster", d.preview.text())
 
     def test_prompt_edit_cancel_save_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -127,6 +139,7 @@ class TrayTest(unittest.TestCase):
                 d = self.desktop
                 d.settings()
                 d.location.setText(tmp)
+                d.naming_enabled.setChecked(True)
                 d.service.setCurrentIndex(d.service.findData("local"))
                 d.models.setCurrentText("example")
                 prompt = 'Use German.\nKeep "GmbH" and umlauts like ü.'
