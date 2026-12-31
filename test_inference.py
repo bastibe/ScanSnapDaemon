@@ -54,3 +54,14 @@ class NamingTest(unittest.TestCase):
         fields = inference.extract("x" * 30000, self.config)
         self.assertEqual(fields, {"sender": "Example"})
         self.assertLessEqual(len(request.call_args.args[1]["messages"][1]["content"]), 16000)
+
+    @patch("inference.request")
+    def test_explicit_subject_precedes_summary(self, request):
+        import json
+        heading = "Änderung der Abschlagszahlungen für die Lieferung von Strom ab Januar"
+        for subject in (heading, None, "  "):
+            reply = json.dumps({"subject": subject, "summary": "Stromabschlag"})
+            request.return_value = {"choices": [{"message": {"content": reply}}]}
+            text = f"Betreff: {heading}" if subject == heading else "Ihr Stromabschlag ändert sich."
+            fields = inference.extract(text, self.config)
+            self.assertEqual(fields["subject"], heading if subject == heading else "Stromabschlag")

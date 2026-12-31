@@ -1,5 +1,6 @@
 """Run with QT_QPA_PLATFORM=offscreen .venv/bin/python -m unittest test_tray."""
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +19,10 @@ class TrayTest(unittest.TestCase):
         cls.app = tray.QApplication.instance() or tray.QApplication([])
 
     def setUp(self):
-        with patch.object(tray.QProcess, "start"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        prefs = tray.Path(tmp.name) / "settings.toml"
+        with patch.object(tray.QProcess, "start"), patch.object(tray, "PREFS", prefs):
             self.desktop = tray.Desktop()
         self.addCleanup(self.desktop.deleteLater)
 

@@ -73,7 +73,10 @@ until normal PDF delivery. No other provider is tried on failure.
 - `{document_date}` uses the issue date in YYYY-MM-DD format, falling back
   to the scan date. `{date}` still means the scan date.
 - `{sender}` and `{company}` both use the issuing organization or person.
-- `{subject}` is a short description in the document language.
+- `{subject}` uses the original subject line or main heading without labels
+  such as “Betreff:”. Only documents without one get a short generated
+  description in the document language. Filename length and character
+  limits still apply.
 
 The model is asked about the primary document in each batch. Review the
 results, particularly for mixed documents or multiple dates. Partial
