@@ -166,3 +166,13 @@ class TrayTest(unittest.TestCase):
                 d.open_prompt()
                 d.save()
                 self.assertNotIn("prompt", tray.tomllib.loads(tray.PREFS.read_text())["naming"])
+
+    def test_tray_activation_opens_settings(self):
+        for reason in (tray.QSystemTrayIcon.Trigger, tray.QSystemTrayIcon.DoubleClick,
+                       tray.QSystemTrayIcon.MiddleClick):
+            self.desktop.tray.activated.emit(reason)
+            self.assertTrue(self.desktop.isVisible())
+            self.desktop.hide()
+        self.desktop.open_action.trigger()
+        self.assertTrue(self.desktop.isVisible())
+        self.desktop.hide()

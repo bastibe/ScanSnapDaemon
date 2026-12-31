@@ -18,8 +18,10 @@ after moving it. To remove the entries, quit and remove
 `~/.local/share/applications/scansnap.desktop` and
 `~/.config/autostart/scansnap.desktop`.
 
-Use the tray menu or launch **ScanSnap** to open the existing settings
-window. Closing it leaves the listener running. Settings are saved in
+On Ubuntu GNOME, double-click or middle-click the tray icon to open
+ScanSnap directly. A single click opens the AppIndicator menu with
+**Open ScanSnap** first. On other desktops use normal tray activation.
+Launching **ScanSnap** again also opens the existing settings window. Closing it leaves the listener running. Settings are saved in
 `~/.config/scansnap/settings.toml` and apply to the next document.
 **Pause automatic scanning** releases the USB device. **Open NAPS2**
 releases it before launching NAPS2 with the scanner firmware configuration.

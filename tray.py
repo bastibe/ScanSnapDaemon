@@ -96,8 +96,7 @@ class Desktop(QWidget):
         self.restarting = False
         self.jammed = False
         self.menu = QMenu(self)
-        self.heading = self.menu.addAction("ScanSnap S1300i")
-        self.heading.setEnabled(False)
+        self.open_action = self.menu.addAction("Open ScanSnap", self.settings)
         self.menu.addSeparator()
         self.manual = self.menu.addAction("Scan now", self.scan)
         self.pause_action = self.menu.addAction("Pause automatic scanning", self.pause)
@@ -105,10 +104,12 @@ class Desktop(QWidget):
         self.folder = self.menu.addAction("Open scans folder", self.open_folder)
         self.external = self.menu.addAction("Open NAPS2", self.open_naps)
         self.menu.addSeparator()
-        self.menu.addAction("Settings…", self.settings)
         self.exit_action = self.menu.addAction("Quit", self.quit)
         self.tray = QSystemTrayIcon(self)
-        self.tray.setContextMenu(self.menu)
+        # Ubuntu AppIndicators requires a menu path and routes single clicks
+        # to the menu. Other desktops can activate the window directly.
+        if "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper().split(":"):
+            self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self.activate)
         self.build_settings()
         self.update_state("Connecting…")
@@ -276,7 +277,7 @@ class Desktop(QWidget):
         self.models.setCurrentText(selected)
 
     def activate(self, reason):
-        if reason == QSystemTrayIcon.Trigger:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick, QSystemTrayIcon.MiddleClick):
             self.settings()
 
     def preview_name(self):
@@ -346,7 +347,7 @@ class Desktop(QWidget):
     def update_state(self, text, ready=False, loaded=False):
         print(text, flush=True)
         self.summary.setText(f"ScanSnap S1300i   ·   {text}")
-        self.heading.setText(self.summary.text())
+        self.open_action.setText(f"Open ScanSnap · {text}")
         self.tray.setToolTip(self.summary.text())
         name = "scanner-symbolic"
         if self.paused or self.handoff:
