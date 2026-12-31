@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 import sys
 import traceback
+import tomllib
 
 import scansnap
 
@@ -45,9 +46,18 @@ if __name__ == "__main__":
         output = Path(sys.argv[1])
         if output == Path.home() / "Scans":
             output.mkdir(exist_ok=True, parents=True)
+        # Read naming instructions from the settings file, not the process list.
+        provider = None
+        if len(sys.argv) > 4:
+            if sys.argv[4].startswith("{"):  # Tray still running from the previous release
+                provider = json.loads(sys.argv[4])
+            else:
+                prefs = Path(sys.argv[4])
+                if prefs.is_file():
+                    provider = tomllib.loads(prefs.read_text()).get("naming")
         name = scansnap.scan(output, cleanup=sys.argv[2] == "True", control=control,
                             pattern=sys.argv[3] if len(sys.argv) > 3 else scansnap.DEFAULT_PATTERN,
-                            provider=json.loads(sys.argv[4]) if len(sys.argv) > 4 else None,
+                            provider=provider,
                             local_work=Path.home() / ".local/state/scansnap")
         report("PDF saved", name, timeout=4000)
     except StopListening:

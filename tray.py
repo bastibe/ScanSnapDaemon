@@ -13,6 +13,7 @@ from PySide6.QtCore import QProcess, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
+    QDialog, QDialogButtonBox, QPlainTextEdit,
     QComboBox, QLineEdit, QFormLayout, QLabel, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolButton,
     QVBoxLayout, QWidget)
 
@@ -42,6 +43,33 @@ Icon=scanner
 Terminal=false
 Categories=Graphics;Scanning;
 """)
+
+
+class PromptEditor(QDialog):
+    def __init__(self, parent, prompt):
+        super().__init__(parent)
+        self.setWindowTitle("Document naming prompt")
+        self.resize(660, 480)
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Instructions for extracting date, sender, subject and summary"))
+        self.editor = QPlainTextEdit()
+        self.editor.setPlainText(prompt or inference.DEFAULT_PROMPT)
+        layout.addWidget(self.editor)
+        note = QLabel("ScanSnap appends these requirements automatically and sends the OCR "
+                      "text separately.\n\n" + inference.REQUIREMENTS)
+        note.setWordWrap(True)
+        note.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel |
+                                   QDialogButtonBox.RestoreDefaults)
+        buttons.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self.restore)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def restore(self):
+        self.editor.selectAll()
+        self.editor.insertPlainText(inference.DEFAULT_PROMPT)
 
 
 class Desktop(QWidget):
@@ -142,6 +170,9 @@ class Desktop(QWidget):
         model_row.addWidget(self.models, 1)
         model_row.addWidget(self.fetch)
         form.addRow("Model", model_row)
+        self.edit_prompt = QPushButton("Edit prompt…")
+        self.edit_prompt.clicked.connect(self.open_prompt)
+        form.addRow("Instructions", self.edit_prompt)
         self.lookup = QProcess(self)
         self.lookup.finished.connect(self.models_loaded)
         self.notice = QLabel()
@@ -165,6 +196,7 @@ class Desktop(QWidget):
 
     def settings(self):
         if not self.isVisible():
+            self.prompt = self.provider.get("prompt", "")
             self.location.setText(str(self.output))
             self.pattern_box.setCurrentText(self.pattern)
             self.secret.clear()
@@ -179,10 +211,18 @@ class Desktop(QWidget):
         self.raise_()
         self.activateWindow()
 
+    def open_prompt(self):
+        dialog = PromptEditor(self, self.prompt)
+        if dialog.exec() == QDialog.Accepted:
+            text = dialog.editor.toPlainText().strip()
+            self.prompt = "" if text == inference.DEFAULT_PROMPT else text
+        dialog.deleteLater()
+
     def provider_changed(self):
         provider = self.service.currentData()
         self.form.setRowVisible(self.secret, provider == "hetzner")
         self.form.setRowVisible(self.local_url, provider == "local")
+        self.form.setRowVisible(self.edit_prompt, provider != "off")
         self.form.setRowVisible(self.model_row, provider != "off")
         self.models.clear()
         if provider == "off":
@@ -252,6 +292,8 @@ class Desktop(QWidget):
             pattern = self.pattern_box.currentText().strip()
             filename(pattern, datetime.now())
             options = self.options()
+            if self.prompt:
+                options["prompt"] = self.prompt
             if needs_metadata(pattern) and (options["provider"] == "off" or not options["model"]):
                 raise ValueError("Choose a naming provider and model, or use a date-only pattern.")
             if options["provider"] == "hetzner":
@@ -323,7 +365,7 @@ class Desktop(QWidget):
             return
         self.retry.stop()
         self.worker.start("/usr/bin/python3", ["-u", str(ROOT / "worker.py"),
-                                              str(self.output), str(self.cleanup), self.pattern, json.dumps(self.provider)])
+                                              str(self.output), str(self.cleanup), self.pattern, str(PREFS)])
 
     def messages(self):
         while self.worker.canReadLine():

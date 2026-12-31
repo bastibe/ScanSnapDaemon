@@ -65,3 +65,13 @@ class NamingTest(unittest.TestCase):
             text = f"Betreff: {heading}" if subject == heading else "Ihr Stromabschlag ändert sich."
             fields = inference.extract(text, self.config)
             self.assertEqual(fields["subject"], heading if subject == heading else "Stromabschlag")
+
+    @patch("inference.request")
+    def test_custom_prompt_and_fixed_response_format(self, request):
+        request.return_value = {"choices": [{"message": {"content": "{}"}}]}
+        for prompt in ("Keep the full sender name.\nUse German.", "  "):
+            inference.extract("Synthetic receipt", dict(self.config, prompt=prompt))
+            system, user = request.call_args.args[1]["messages"]
+            self.assertEqual(system["content"], (prompt.strip() or inference.DEFAULT_PROMPT)
+                             + "\n\n" + inference.REQUIREMENTS)
+            self.assertEqual(user["content"], "Synthetic receipt")

@@ -59,6 +59,14 @@ GNOME Keyring as ScanSnap · Hetzner Inference. Clear the stored entry in
 Passwords and Keys to remove the credential. Switching naming off stops
 requests without deleting the token. Use a scan-time pattern when off.
 
+Use **Edit prompt…** under Document naming to change the extraction
+instructions for either provider. Confirm with **OK**, then **Save**.
+**Restore Defaults** or an empty editor returns to the built-in prompt.
+The read-only JSON requirements are appended automatically. OCR text
+is sent as a separate user message. The custom prompt is stored as plain
+text in the settings file and goes to the selected model with every naming
+request, so keep credentials out of it.
+
 For **Local server**, enter a loopback URL such as
 `http://127.0.0.1:8080/v1`. The server must implement an OpenAI-compatible
 chat completions endpoint. Model IDs may be typed manually. The local

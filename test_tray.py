@@ -118,3 +118,38 @@ class TrayTest(unittest.TestCase):
                 d.settings()
                 self.assertEqual(d.models.currentText(), "example-model")
                 self.assertFalse(d.secret.text())
+
+    def test_prompt_edit_cancel_save_and_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tray.Path(tmp)
+            with patch.object(tray, "PREFS", root / "settings.toml"), \
+                 patch.object(tray, "AUTOSTART", root / "startup.desktop"):
+                d = self.desktop
+                d.settings()
+                d.location.setText(tmp)
+                d.service.setCurrentIndex(d.service.findData("local"))
+                d.models.setCurrentText("example")
+                prompt = 'Use German.\nKeep "GmbH" and umlauts like ü.'
+                def edit():
+                    dialog = self.app.activeModalWidget()
+                    dialog.editor.setPlainText(prompt)
+                    dialog.accept()
+                tray.QTimer.singleShot(0, edit)
+                d.open_prompt()
+                d.save()
+                self.assertEqual(tray.tomllib.loads(tray.PREFS.read_text())["naming"]["prompt"], prompt)
+                d.settings()
+                def reset():
+                    dialog = self.app.activeModalWidget()
+                    dialog.restore()
+                    dialog.accept()
+                tray.QTimer.singleShot(0, reset)
+                d.open_prompt()
+                self.assertEqual(d.prompt, "")
+                d.hide()
+                d.settings()
+                self.assertEqual(d.prompt, prompt)
+                tray.QTimer.singleShot(0, reset)
+                d.open_prompt()
+                d.save()
+                self.assertNotIn("prompt", tray.tomllib.loads(tray.PREFS.read_text())["naming"])
