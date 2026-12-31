@@ -1,0 +1,8 @@
+__pycache__/
+.venv/
+duplex-*/
+interruption-*/
+*.nal
+*.pnm
+*.part
+*.pdf
