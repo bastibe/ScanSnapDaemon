@@ -1,0 +1,55 @@
+"""One tray-controlled document per process. stdout is a JSON line stream."""
+import json
+import os
+from pathlib import Path
+import select
+import sys
+import traceback
+
+import scansnap
+
+
+class StopListening(Exception):
+    pass
+
+
+def report(title, detail="", current=0, total=0, timeout=0):
+    if title == "Scanning":
+        control.listening = False
+    print(json.dumps([title, detail, current, total, timeout]), file=channel, flush=True)
+
+
+class Control:
+    previous = None
+    listening = True
+
+    def __call__(self, state):
+        if state != self.previous:
+            report("Idle", state)
+            self.previous = state
+        if select.select([sys.stdin], [], [], 0)[0]:
+            if sys.stdin.readline().strip() == "scan":
+                return True
+            raise StopListening
+        return False
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    channel = sys.stdout
+    sys.stdout = sys.stderr
+    scansnap.status = report
+    control = Control()
+    try:
+        output = Path(sys.argv[1])
+        output.mkdir(exist_ok=True, parents=True)
+        name = scansnap.scan(output, cleanup=sys.argv[2] == "True", control=control)
+        report("PDF saved", name, timeout=4000)
+    except StopListening:
+        pass
+    except Exception as error:
+        if isinstance(error, RuntimeError) and control.listening:
+            report("Unavailable", str(error))
+        else:
+            traceback.print_exc()
+            report("Scanner stopped", str(error), timeout=6000)

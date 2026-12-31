@@ -60,11 +60,17 @@ def pause_message(sheets, instruction):
     print("Paused:", detail, flush=True)
 
 
-def wait_for_button(saved=None, sheets=None):
+def wait_for_button(saved=None, sheets=None, control=None):
     # Release the SANE handle before scanimage claims the device.
-    with closing(events()) as changes:
+    stream = events(heartbeat=True) if control else events()
+    with closing(stream) as changes:
         pressed = False
+        previous = None
         for device, state in changes:
+            manual = control(state) if control else False
+            if not manual and state == previous:
+                continue
+            previous = state
             if saved:
                 status("Ready for next document", saved, timeout=4000)
                 saved = None
@@ -80,7 +86,7 @@ def wait_for_button(saved=None, sheets=None):
                 if state["cover-open"] or state["top-edge"]:
                     pressed = state["scan"]
                     continue
-            if state["scan"] and not pressed:
+            if manual or (state["scan"] and not pressed):
                 if state["page-loaded"] and not state["cover-open"]:
                     return device
                 if sheets is not None:
@@ -239,7 +245,7 @@ def publish(sides, work, stamp, cleanup=True):
             number += 1
 
 
-def scan(output, saved=None, cleanup=True, resume=None):
+def scan(output, saved=None, cleanup=True, resume=None, control=None):
     if resume:
         work = resume.resolve()
         marker = work / "session.json"
@@ -250,7 +256,7 @@ def scan(output, saved=None, cleanup=True, resume=None):
         cleanup = metadata["cleanup"]
         device = None
     else:
-        device = wait_for_button(saved)
+        device = wait_for_button(saved, control=control)
         stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
         work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=output))
         (work / "session.json").write_text(json.dumps(dict(stamp=stamp, cleanup=cleanup)))

@@ -8,7 +8,7 @@ CONFIG = Path.home() / ".local/share/scansnap/sane"
 SENSORS = {"scan", "page-loaded", "top-edge", "cover-open", "power-save"}
 
 
-def events():
+def events(*, heartbeat=False):
     if (CONFIG / "dll.conf").exists():
         os.environ.setdefault("SANE_CONFIG_DIR", str(CONFIG))
     sane = c.CDLL("libsane.so.1")
@@ -48,7 +48,7 @@ def events():
         previous = {}
         while True:
             state = {key: read(index) for key, index in sensors.items()}
-            if state != previous:
+            if heartbeat or state != previous:
                 yield name.decode(), state
                 previous = state
             time.sleep(0.1)

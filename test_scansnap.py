@@ -94,3 +94,12 @@ class ScanTest(unittest.TestCase):
         with Image.open(page) as rotated:
             self.assertLess(rotated.getpixel((480, 780))[0], 50)
             self.assertGreater(rotated.getpixel((120, 120))[0], 240)
+
+    def test_manual_scan_without_sensor_change(self):
+        def changes(heartbeat):
+            self.assertTrue(heartbeat)
+            for _ in range(2):
+                yield "scanner", {"scan": 0, "page-loaded": 1, "cover-open": 0}
+        with patch("scansnap.events", changes):
+            commands = iter([False, True])
+            self.assertEqual(scansnap.wait_for_button(control=lambda state: next(commands)), "scanner")
