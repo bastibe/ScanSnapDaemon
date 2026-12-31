@@ -42,6 +42,33 @@ and leaves raw pages in the printed hidden .scanning-* directory for manual
 recovery. Check free space first (roughly 60 MB per duplex A4 sheet plus
 temporary PDF files). These directories can contain sensitive documents.
 
+### Jam recovery
+
+If a sheet misfeeds, open the chute. Wait for the overlay to report the
+number of **complete sheets** saved. Clear the path and close the cover.
+Reload the remaining sheets, starting with the interrupted sheet, then
+press the blue button. The listener waits indefinitely. A normal empty
+feeder after resuming finishes the same document. No power cycle is needed
+for the tested cover interruption.
+
+Each attempt writes to its own feed directory. The listener counts only
+consecutive pairs of decodable sides, before blank filtering. A partial
+front or back is excluded. It cannot detect two sheets passing together
+as a single completed sheet. Check the saved count before reloading.
+
+If the listener exits mid-feed, use the directory printed in the terminal
+to resume explicitly. Replace the example path with the actual one.
+
+```bash
+python3 scansnap.py --once --resume ~/Scans/.scanning-XXXXXXXX
+```
+
+This reuses the original timestamp, output directory and background setting.
+Only resume a session after its original process has stopped. The listener
+leaves old sessions alone on normal startup to avoid combining documents.
+Keep unrelated files out of session directories. After a successful save
+the application removes the entire session, including incomplete sides.
+
 ### Desktop feedback
 
 On a desktop the listener launches a separate PySide6 process. Its small

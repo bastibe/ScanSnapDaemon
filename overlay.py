@@ -33,14 +33,14 @@ class Overlay(QFrame):
         self.timer.stop()
         if title == "Scanning":
             text = detail if detail.endswith("scanned") else "Scanning…"
-        elif title in ("Processing", "OCR", "Saving PDF"):
+        elif title in ("Processing", "OCR", "Saving PDF", "Paused"):
             text = detail
         elif title in ("Ready for next document", "PDF saved"):
             text = title
         else:
             text = f"{title} — {detail}"
         self.label.setText(self.label.fontMetrics().elidedText(text, Qt.ElideRight, 420))
-        self.bar.setVisible(not timeout)
+        self.bar.setVisible(not timeout and title != "Paused")
         self.bar.setRange(0, total)
         self.bar.setValue(current)
         self.adjustSize()

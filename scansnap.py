@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 
 from PIL import Image
 
@@ -53,7 +54,13 @@ class Status:
 status = Status()
 
 
-def wait_for_button(saved=None):
+def pause_message(sheets, instruction):
+    detail = f"{sheets} sheet{'s' if sheets != 1 else ''} saved. {instruction}"
+    status("Paused", detail)
+    print("Paused:", detail, flush=True)
+
+
+def wait_for_button(saved=None, sheets=None):
     # Release the SANE handle before scanimage claims the device.
     with closing(events()) as changes:
         pressed = False
@@ -61,9 +68,24 @@ def wait_for_button(saved=None):
             if saved:
                 status("Ready for next document", saved, timeout=4000)
                 saved = None
+            if sheets is not None:
+                if state["cover-open"]:
+                    pause_message(sheets, "Clear jam and close cover")
+                elif state["top-edge"]:
+                    pause_message(sheets, "Clear paper path")
+                elif not state["page-loaded"]:
+                    pause_message(sheets, "Reload remaining sheets")
+                else:
+                    pause_message(sheets, "Press Scan to resume")
+                if state["cover-open"] or state["top-edge"]:
+                    pressed = state["scan"]
+                    continue
             if state["scan"] and not pressed:
                 if state["page-loaded"] and not state["cover-open"]:
                     return device
+                if sheets is not None:
+                    pressed = True
+                    continue
                 status("Check scanner", "Close the cover and load paper", timeout=5000)
                 print("Close the cover, load paper and press again.", flush=True)
             elif not state["scan"]:
@@ -71,7 +93,11 @@ def wait_for_button(saved=None):
             pressed = state["scan"]
 
 
-def capture(device, work):
+class InterruptedFeed(RuntimeError):
+    pass
+
+
+def capture(device, work, offset=0):
     count = 0
     status("Scanning", "Waiting for first page…")
     with subprocess.Popen([
@@ -87,13 +113,65 @@ def capture(device, work):
             # scanimage renames each .part file only after the side is complete.
             while (work / f"side-{count + 1:06d}.pnm").exists():
                 count += 1
-                status("Scanning", f"{count} page{'s' if count != 1 else ''} scanned")
+                total = count + offset
+                status("Scanning", f"{total} page{'s' if total != 1 else ''} scanned")
             if result.returncode is not None:
                 break
     # SANE_STATUS_NO_DOCS is the usual end of a feeder batch.
+    if result.returncode in (6, 8, 9):
+        raise InterruptedFeed(f"Feeder interrupted (status {result.returncode})")
     if result.returncode not in (0, 7):
         raise RuntimeError(f"Scanner stopped with status {result.returncode}")
     return sorted(work.glob("side-*.pnm"))
+
+
+def complete_pairs(batch):
+    """Only trust a contiguous prefix of fully decoded duplex sheets."""
+    sides = []
+    for index, path in enumerate(sorted(batch.glob("side-*.pnm")), 1):
+        if path.name != f"side-{index:06d}.pnm":
+            break
+        try:
+            with Image.open(path) as image:
+                image.load()
+        except (OSError, ValueError):
+            break
+        sides.append(path)
+    return sides[:len(sides) // 2 * 2]
+
+
+def resume_button(sheets):
+    pause_message(sheets, "Waiting for scanner")
+    while True:
+        try:
+            return wait_for_button(sheets=sheets)
+        except RuntimeError as error:
+            # SANE can briefly lose the device after an aborted transfer.
+            print(error, flush=True)
+            time.sleep(2)
+
+
+def acquire(work, device=None):
+    # A separate directory per feed prevents scanimage from overwriting a
+    # completed side or pairing an orphaned front with the next sheet.
+    batches = sorted(work.glob("feed-*"))
+    sides = [side for batch in batches for side in complete_pairs(batch)]
+    while True:
+        if device is None:
+            device = resume_button(len(sides) // 2)
+        batch = work / f"feed-{len(batches):06d}"
+        batch.mkdir()
+        batches.append(batch)
+        try:
+            files = capture(device, batch, len(sides))
+        except InterruptedFeed as error:
+            print(error, flush=True)
+            files = None
+        complete = complete_pairs(batch)
+        sides.extend(complete)
+        if complete and complete == files and not any(batch.glob("*.part")):
+            return sides
+        device = None
 
 
 def recognize(image):
@@ -161,13 +239,24 @@ def publish(sides, work, stamp, cleanup=True):
             number += 1
 
 
-def scan(output, saved=None, cleanup=True):
-    device = wait_for_button(saved)
-    stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
-    work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=output))
+def scan(output, saved=None, cleanup=True, resume=None):
+    if resume:
+        work = resume.resolve()
+        marker = work / "session.json"
+        if not work.name.startswith(".scanning-") or not marker.is_file():
+            raise ValueError("Expected a ScanSnap session directory")
+        metadata = json.loads(marker.read_text())
+        stamp = datetime.strptime(metadata["stamp"], "%Y-%m-%d %H%M%S").strftime("%Y-%m-%d %H%M%S")
+        cleanup = metadata["cleanup"]
+        device = None
+    else:
+        device = wait_for_button(saved)
+        stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
+        work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=output))
+        (work / "session.json").write_text(json.dumps(dict(stamp=stamp, cleanup=cleanup)))
     print("Scanning into", work, flush=True)
     try:
-        sides = capture(device, work)
+        sides = acquire(work, device)
         destination = publish(sides, work, stamp, cleanup)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
@@ -184,6 +273,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-overlay", action="store_true", help="Run without desktop feedback")
     parser.add_argument("--keep-background", action="store_true",
                         help="Disable paper whitening and edge masking")
+    parser.add_argument("--resume", type=Path, help="Resume an interrupted .scanning-* directory")
     args = parser.parse_args()
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -192,7 +282,8 @@ if __name__ == "__main__":
     saved = None
     try:
         while True:
-            saved = scan(args.output.resolve(), saved, cleanup=not args.keep_background)
+            saved = scan(args.output.resolve(), saved, cleanup=not args.keep_background, resume=args.resume)
+            args.resume = None
             if args.once:
                 status("PDF saved", saved, timeout=4000)
                 break
