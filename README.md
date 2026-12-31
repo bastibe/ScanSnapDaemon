@@ -33,6 +33,21 @@ with udevadm and retries SANE every five seconds when unavailable.
 Only run one scanner client at a time. Quit the tray app before running
 the command-line listener, monitor or recovery commands below.
 
+## Filename and destination
+
+In Settings, choose an existing writable folder or paste an absolute
+filesystem path. Select a filename preset or type your own. The preview
+uses the current time. The PDF uses the time scanning began, even after
+a jam. The default is `{date} {time}`, for example `2026-02-03 040506.pdf`.
+Other fields are `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}` and
+`{second}`. The extension is optional. Reused names get (2), (3) and so on.
+
+The desktop worker stages scans in `~/.local/state/scansnap/`. Only the
+finished PDF goes to the destination. A mounted folder needs to be available
+to the logged-in user. The app does not mount shares or retry failed copies.
+After a delivery error, look for document.pdf in the retained .scanning-*
+directory. Files on other volumes may be visible while copying.
+
 ## Standalone command-line listener
 
 ```bash
@@ -44,7 +59,8 @@ below automatically unless SANE_CONFIG_DIR is already set. Close other
 scanner clients including monitor.py. Load paper and press the blue button.
 Each batch produces a timestamped PDF in ~/Scans. Ctrl+C stops the listener.
 Use `--once` for one document or `--output DIRECTORY` to change the destination.
-The output filesystem needs hard link support for atomic publication.
+Use `--filename 'Scan {date} {time}'` to set the name. The standalone
+listener stages raw images inside its output directory.
 
 The scanner captures both sides at 300 dpi in color with A4 width and
 automatic length. As each side finishes, the listener trims detected
@@ -91,7 +107,7 @@ If the listener exits mid-feed, use the directory printed in the terminal
 to resume explicitly. Replace the example path with the actual one.
 
 ```bash
-python3 scansnap.py --once --resume ~/Scans/.scanning-XXXXXXXX
+python3 scansnap.py --once --resume ~/.local/state/scansnap/.scanning-XXXXXXXX
 ```
 
 This reuses the original timestamp, output directory and background setting.

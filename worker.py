@@ -43,8 +43,11 @@ if __name__ == "__main__":
     control = Control()
     try:
         output = Path(sys.argv[1])
-        output.mkdir(exist_ok=True, parents=True)
-        name = scansnap.scan(output, cleanup=sys.argv[2] == "True", control=control)
+        if output == Path.home() / "Scans":
+            output.mkdir(exist_ok=True, parents=True)
+        name = scansnap.scan(output, cleanup=sys.argv[2] == "True", control=control,
+                            pattern=sys.argv[3] if len(sys.argv) > 3 else scansnap.DEFAULT_PATTERN,
+                            local_work=Path.home() / ".local/state/scansnap")
         report("PDF saved", name, timeout=4000)
     except StopListening:
         pass

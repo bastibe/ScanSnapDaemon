@@ -74,3 +74,19 @@ class TrayTest(unittest.TestCase):
         self.assertEqual(d.retry.interval(), 250)
         d.pause()
         self.assertFalse(d.retry.isActive())
+
+    def test_output_preferences(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tray.Path(tmp)
+            with patch.object(tray, "PREFS", root / "settings.toml"), \
+                 patch.object(tray, "AUTOSTART", root / "startup.desktop"):
+                d = self.desktop
+                d.settings()
+                d.location.setText(tmp)
+                d.pattern_box.setCurrentText("Letter {year}")
+                self.assertTrue(d.preview.text().startswith("Letter "))
+                d.save()
+                prefs = tray.tomllib.loads(tray.PREFS.read_text())
+                self.assertEqual(prefs["filename"], "Letter {year}")
+                self.assertEqual(prefs["output"], tmp)

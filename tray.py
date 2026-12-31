@@ -1,4 +1,5 @@
 """Desktop controller for the ScanSnap worker."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -12,11 +13,12 @@ from PySide6.QtCore import QProcess, QTimer, QUrl, Qt
 from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout,
-    QLabel, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolButton,
+    QComboBox, QLineEdit, QFormLayout, QLabel, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolButton,
     QVBoxLayout, QWidget)
 
 from monitor import CONFIG
 from overlay import Overlay
+from output import DEFAULT_PATTERN, TOKENS, filename
 
 ROOT = Path(__file__).resolve().parent
 PREFS = Path.home() / ".config/scansnap/settings.toml"
@@ -48,6 +50,7 @@ class Desktop(QWidget):
         self.overlay = Overlay()
         prefs = tomllib.loads(PREFS.read_text()) if PREFS.exists() else {}
         self.output = Path(prefs.get("output", Path.home() / "Scans"))
+        self.pattern = prefs.get("filename", DEFAULT_PATTERN)
         self.cleanup = prefs.get("cleanup", True)
         self.paused = self.busy = self.quitting = self.handoff = False
         self.saved = False
@@ -96,9 +99,25 @@ class Desktop(QWidget):
             button.setDefaultAction(action)
             row.addWidget(button)
         layout.addLayout(row)
-        self.location = QPushButton()
-        self.location.clicked.connect(self.choose)
-        layout.addWidget(self.location)
+        form = QFormLayout()
+        location = QHBoxLayout()
+        self.location = QLineEdit()
+        location.addWidget(self.location)
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self.choose)
+        location.addWidget(browse)
+        form.addRow("Save in", location)
+        self.pattern_box = QComboBox()
+        self.pattern_box.setEditable(True)
+        self.pattern_box.addItems([DEFAULT_PATTERN, "Scan {date} {hour}-{minute}-{second}",
+                                   "{year}{month}{day}_{time}", "Scan {date}", "Scan"])
+        self.pattern_box.setToolTip("Edit freely using " + ", ".join("{" + k + "}" for k in TOKENS))
+        self.pattern_box.currentTextChanged.connect(self.preview_name)
+        form.addRow("Filename", self.pattern_box)
+        self.preview = QLabel()
+        self.preview.setTextFormat(Qt.PlainText)
+        form.addRow("Example", self.preview)
+        layout.addLayout(form)
         self.paper = QCheckBox("Whiten paper and remove edge shadows")
         self.login = QCheckBox("Start automatically at login")
         layout.addWidget(self.paper)
@@ -113,8 +132,9 @@ class Desktop(QWidget):
 
     def settings(self):
         if not self.isVisible():
-            self.selected = self.output
-            self.location.setText(f"Save to {self.output}…")
+            self.location.setText(str(self.output))
+            self.pattern_box.setCurrentText(self.pattern)
+            self.preview_name()
             self.paper.setChecked(self.cleanup)
             self.login.setChecked(AUTOSTART.exists())
         self.showNormal()
@@ -125,16 +145,29 @@ class Desktop(QWidget):
         if reason == QSystemTrayIcon.Trigger:
             self.settings()
 
+    def preview_name(self):
+        try:
+            text = filename(self.pattern_box.currentText(), datetime.now())
+        except ValueError as error:
+            text = str(error)
+        self.preview.setText(self.preview.fontMetrics().elidedText(text, Qt.ElideMiddle, 340))
+        self.preview.setToolTip(text)
+
     def choose(self):
-        path = QFileDialog.getExistingDirectory(self, "Save scans in", str(self.selected))
+        path = QFileDialog.getExistingDirectory(self, "Save scans in", self.location.text())
         if path:
-            self.selected = Path(path)
-            self.location.setText(f"Save to {path}…")
+            self.location.setText(path)
 
     def save(self):
         try:
+            selected = Path(self.location.text()).expanduser()
+            if not selected.is_absolute() or not selected.is_dir() or not os.access(selected, os.W_OK):
+                raise ValueError("Choose an existing writable folder.")
+            pattern = self.pattern_box.currentText().strip()
+            filename(pattern, datetime.now())
             PREFS.parent.mkdir(parents=True, exist_ok=True)
-            data = f'output = {json.dumps(str(self.selected), ensure_ascii=False)}\n'
+            data = f'output = {json.dumps(str(selected), ensure_ascii=False)}\n'
+            data += f'filename = {json.dumps(pattern, ensure_ascii=False)}\n'
             data += f'cleanup = {str(self.paper.isChecked()).lower()}\n'
             tmp = PREFS.with_suffix(".tmp")
             tmp.write_text(data)
@@ -143,17 +176,17 @@ class Desktop(QWidget):
                 desktop_entry(AUTOSTART, True)
             else:
                 AUTOSTART.unlink(missing_ok=True)
-        except OSError as error:
+        except (OSError, ValueError, RuntimeError) as error:
             QMessageBox.warning(self, "ScanSnap", str(error))
             return
-        self.output = self.selected
+        self.output = selected
+        self.pattern = pattern
         self.cleanup = self.paper.isChecked()
         self.hide()
         if not self.busy and not self.paused and not self.handoff:
             self.release()
 
     def open_folder(self):
-        self.output.mkdir(exist_ok=True, parents=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.output)))
 
     def update_state(self, text, ready=False, loaded=False):
@@ -190,7 +223,7 @@ class Desktop(QWidget):
             return
         self.retry.stop()
         self.worker.start("/usr/bin/python3", ["-u", str(ROOT / "worker.py"),
-                                              str(self.output), str(self.cleanup)])
+                                              str(self.output), str(self.cleanup), self.pattern])
 
     def messages(self):
         while self.worker.canReadLine():

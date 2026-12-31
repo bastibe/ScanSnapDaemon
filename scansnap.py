@@ -15,6 +15,7 @@ import time
 from PIL import Image
 
 from monitor import events
+from output import DEFAULT_PATTERN, deliver, filename
 from processing import prepare, whiten
 
 
@@ -259,7 +260,7 @@ def process(sides, work, cleanup):
         return PageQueue(pool, work, cleanup).finish(sides)
 
 
-def publish(sides, work, stamp, cleanup=True, queue=None):
+def publish(sides, work, stem, cleanup=True, queue=None, folder=None):
     if not sides or len(sides) % 2:
         raise ValueError("Expected complete duplex pairs")
     pages = queue.finish(sides) if queue else process(sides, work, cleanup)
@@ -270,19 +271,11 @@ def publish(sides, work, stamp, cleanup=True, queue=None):
                                    text=True)
     if f"Pages: {len(pages)}" not in [" ".join(line.split()) for line in info.splitlines()]:
         raise RuntimeError("Unexpected PDF page count")
-    # Same filesystem, atomic publication without overwriting existing scans.
-    number = 1
-    while True:
-        suffix = "" if number == 1 else f" ({number})"
-        destination = work.parent / f"{stamp}{suffix}.pdf"
-        try:
-            os.link(pdf, destination)
-            return destination
-        except FileExistsError:
-            number += 1
+    return deliver(pdf, folder or work.parent, stem + ".pdf")
 
 
-def scan(output, saved=None, cleanup=True, resume=None, control=None):
+def scan(output, saved=None, cleanup=True, resume=None, control=None,
+         pattern=DEFAULT_PATTERN, local_work=None):
     if resume:
         work = resume.resolve()
         marker = work / "session.json"
@@ -291,18 +284,24 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None):
         metadata = json.loads(marker.read_text())
         stamp = datetime.strptime(metadata["stamp"], "%Y-%m-%d %H%M%S").strftime("%Y-%m-%d %H%M%S")
         cleanup = metadata["cleanup"]
+        pattern = metadata.get("pattern", DEFAULT_PATTERN)
+        output = Path(metadata.get("output", work.parent))
         device = None
     else:
         device = wait_for_button(saved, control=control)
         stamp = datetime.now().strftime("%Y-%m-%d %H%M%S")
-        work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=output))
-        (work / "session.json").write_text(json.dumps(dict(stamp=stamp, cleanup=cleanup)))
+        root = local_work or output
+        root.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=root))
+        metadata = dict(stamp=stamp, cleanup=cleanup, output=str(output), pattern=pattern)
+        (work / "session.json").write_text(json.dumps(metadata))
     print("Scanning into", work, flush=True)
     try:
         with ThreadPoolExecutor(max_workers=3) as pool:
             queue = PageQueue(pool, work, cleanup)
             sides = acquire(work, device, queue.submit)
-            destination = publish(sides, work, stamp, queue=queue)
+            name = filename(pattern, datetime.strptime(stamp, "%Y-%m-%d %H%M%S"))
+            destination = publish(sides, work, name[:-4], queue=queue, folder=output)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise
@@ -313,6 +312,7 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--filename", default=DEFAULT_PATTERN, help="Name pattern, e.g. Scan {date} {time}")
     parser.add_argument("--once", action="store_true", help="Exit after one document")
     parser.add_argument("--output", type=Path, default=Path.home() / "Scans")
     parser.add_argument("--no-overlay", action="store_true", help="Run without desktop feedback")
@@ -320,6 +320,7 @@ if __name__ == "__main__":
                         help="Disable paper whitening and edge masking")
     parser.add_argument("--resume", type=Path, help="Resume an interrupted .scanning-* directory")
     args = parser.parse_args()
+    filename(args.filename, datetime.now())
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)
     if not args.no_overlay and (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
@@ -327,7 +328,8 @@ if __name__ == "__main__":
     saved = None
     try:
         while True:
-            saved = scan(args.output.resolve(), saved, cleanup=not args.keep_background, resume=args.resume)
+            saved = scan(args.output.resolve(), saved, cleanup=not args.keep_background, resume=args.resume,
+                         pattern=args.filename)
             args.resume = None
             if args.once:
                 status("PDF saved", saved, timeout=4000)
