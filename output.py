@@ -3,21 +3,54 @@ import errno
 import os
 import re
 import shutil
+import unicodedata
+from datetime import date
 
 DEFAULT_PATTERN = "{date} {time}"
 TOKENS = dict(date="%Y-%m-%d", time="%H%M%S", year="%Y", month="%m",
               day="%d", hour="%H", minute="%M", second="%S")
 
 
-def filename(pattern, when):
-    stem = re.sub(r"\{([a-z]+)\}", lambda m: when.strftime(TOKENS[m[1]])
-                  if m[1] in TOKENS else m[0], pattern.strip())
+DOCUMENT_PATTERN = "{document_date} {sender} - {subject}"
+DOCUMENT_FIELDS = ("document_date", "sender", "company", "subject")
+INVALID = re.compile(r'[{}<>:"/\\|?*\x00-\x1f]')
+RESERVED = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]) *(?:\.|$)", re.I)
+
+
+def needs_metadata(pattern):
+    return any("{" + key + "}" in pattern for key in DOCUMENT_FIELDS)
+
+
+def component(text, limit):
+    if not isinstance(text, str):
+        return ""
+    text = unicodedata.normalize("NFC", text)
+    text = "".join(" " if unicodedata.category(c).startswith("C") else c for c in text)
+    text = " ".join(INVALID.sub("-", text).split()).strip(" .-")
+    return text.encode()[:limit].decode(errors="ignore").rstrip(" .-")
+
+
+def filename(pattern, when, fields=None):
+    fields = fields or {}
+    try:
+        issued = date.fromisoformat(fields.get("date", "")).isoformat()
+    except (ValueError, TypeError):
+        issued = when.date().isoformat()
+    sender = component(fields.get("sender"), 72) or "Unknown sender"
+    values = {k: when.strftime(v) for k, v in TOKENS.items()}
+    values.update(document_date=issued, sender=sender, company=sender,
+                  subject=component(fields.get("subject"), 120) or "Document")
+    stem = re.sub(r"\{([a-z_]+)\}", lambda m: values.get(m[1], m[0]), pattern.strip())
     if stem.lower().endswith(".pdf"):
         stem = stem[:-4].rstrip()
-    if not stem or stem.startswith(".") or re.search(r'[{}<>:"/\\|?*\x00-\x1f]', stem):
+    if not stem or stem.startswith(".") or INVALID.search(stem):
         raise ValueError("Enter a filename without folders or unknown placeholders.")
+    if RESERVED.match(stem):
+        stem = "_" + stem
     if len(stem.encode()) > 230:
-        raise ValueError("Choose a shorter filename.")
+        if not needs_metadata(pattern):
+            raise ValueError("Choose a shorter filename.")
+        stem = stem.encode()[:230].decode(errors="ignore").rstrip(" .")
     return stem + ".pdf"
 
 

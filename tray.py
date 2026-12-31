@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout
 
 from monitor import CONFIG
 from overlay import Overlay
-from output import DEFAULT_PATTERN, TOKENS, filename
+import inference
+from output import (DEFAULT_PATTERN, DOCUMENT_PATTERN, DOCUMENT_FIELDS, TOKENS,
+                    filename, needs_metadata)
 
 ROOT = Path(__file__).resolve().parent
 PREFS = Path.home() / ".config/scansnap/settings.toml"
@@ -51,6 +53,7 @@ class Desktop(QWidget):
         prefs = tomllib.loads(PREFS.read_text()) if PREFS.exists() else {}
         self.output = Path(prefs.get("output", Path.home() / "Scans"))
         self.pattern = prefs.get("filename", DEFAULT_PATTERN)
+        self.provider = prefs.get("naming", {})
         self.cleanup = prefs.get("cleanup", True)
         self.paused = self.busy = self.quitting = self.handoff = False
         self.saved = False
@@ -109,14 +112,44 @@ class Desktop(QWidget):
         form.addRow("Save in", location)
         self.pattern_box = QComboBox()
         self.pattern_box.setEditable(True)
-        self.pattern_box.addItems([DEFAULT_PATTERN, "Scan {date} {hour}-{minute}-{second}",
+        self.pattern_box.addItems([DEFAULT_PATTERN, DOCUMENT_PATTERN, "Scan {date} {hour}-{minute}-{second}",
                                    "{year}{month}{day}_{time}", "Scan {date}", "Scan"])
-        self.pattern_box.setToolTip("Edit freely using " + ", ".join("{" + k + "}" for k in TOKENS))
+        self.pattern_box.setToolTip("Edit freely using " + ", ".join("{" + k + "}" for k in (*TOKENS, *DOCUMENT_FIELDS)))
         self.pattern_box.currentTextChanged.connect(self.preview_name)
         form.addRow("Filename", self.pattern_box)
         self.preview = QLabel()
         self.preview.setTextFormat(Qt.PlainText)
         form.addRow("Example", self.preview)
+        self.service = QComboBox()
+        for label, key in [("Off", "off"), ("Hetzner Inference", "hetzner"),
+                           ("Local server", "local")]:
+            self.service.addItem(label, key)
+        form.addRow("Document naming", self.service)
+        self.local_url = QLineEdit()
+        form.addRow("Local API URL", self.local_url)
+        self.secret = QLineEdit()
+        self.secret.setEchoMode(QLineEdit.Password)
+        self.secret.setPlaceholderText("Leave blank to use GNOME Keyring")
+        form.addRow("Hetzner token", self.secret)
+        self.models = QComboBox()
+        self.models.setEditable(True)
+        self.models.setMinimumContentsLength(16)
+        self.models.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.models.lineEdit().setPlaceholderText("Select or enter model ID")
+        self.fetch = QPushButton("Load models")
+        self.fetch.clicked.connect(self.load_models)
+        model_row = QHBoxLayout()
+        model_row.addWidget(self.models, 1)
+        model_row.addWidget(self.fetch)
+        form.addRow("Model", model_row)
+        self.lookup = QProcess(self)
+        self.lookup.finished.connect(self.models_loaded)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        form.addRow(self.notice)
+        self.form = form
+        self.model_row = model_row
+        self.service.currentIndexChanged.connect(self.provider_changed)
         layout.addLayout(form)
         self.paper = QCheckBox("Whiten paper and remove edge shadows")
         self.login = QCheckBox("Start automatically at login")
@@ -134,6 +167,11 @@ class Desktop(QWidget):
         if not self.isVisible():
             self.location.setText(str(self.output))
             self.pattern_box.setCurrentText(self.pattern)
+            self.secret.clear()
+            self.service.setCurrentIndex(max(0, self.service.findData(self.provider.get("provider", "off"))))
+            self.local_url.setText(self.provider.get("local", inference.LOCAL))
+            self.provider_changed()
+            self.models.setCurrentText(self.provider.get("model", ""))
             self.preview_name()
             self.paper.setChecked(self.cleanup)
             self.login.setChecked(AUTOSTART.exists())
@@ -141,13 +179,61 @@ class Desktop(QWidget):
         self.raise_()
         self.activateWindow()
 
+    def provider_changed(self):
+        provider = self.service.currentData()
+        self.form.setRowVisible(self.secret, provider == "hetzner")
+        self.form.setRowVisible(self.local_url, provider == "local")
+        self.form.setRowVisible(self.model_row, provider != "off")
+        self.models.clear()
+        if provider == "off":
+            self.notice.setText("Choose a provider to use {document_date}, {sender} or {subject}.")
+        else:
+            where = "Hetzner" if provider == "hetzner" else "the local server"
+            self.notice.setText(f"Using document fields sends up to 16,000 characters of OCR text "
+                                f"to {where}. No images or PDF are sent.")
+        QTimer.singleShot(0, self.adjustSize)
+
+    def options(self):
+        provider = self.service.currentData()
+        local = self.local_url.text().strip() if provider == "local" else inference.LOCAL
+        if provider != "off":
+            inference.endpoint(provider, local)
+        return dict(provider=provider, local=local, model=self.models.currentText().strip())
+
+    def load_models(self):
+        try:
+            options = self.options()
+        except ValueError as error:
+            QMessageBox.warning(self, "ScanSnap", str(error))
+            return
+        if options["provider"] == "hetzner":
+            options["key"] = self.secret.text().strip()
+        self.fetch.setEnabled(False)
+        self.lookup.start("/usr/bin/python3", [str(ROOT / "inference.py"), "models"])
+        self.lookup.write(json.dumps(options).encode())
+        self.lookup.closeWriteChannel()
+
+    def models_loaded(self, code, _status):
+        self.fetch.setEnabled(True)
+        if not self.isVisible():
+            return
+        data = bytes(self.lookup.readAllStandardOutput()).decode()
+        if code:
+            QMessageBox.warning(self, "Could not load models", data.strip())
+            return
+        selected = self.models.currentText()
+        self.models.clear()
+        self.models.addItems(json.loads(data))
+        self.models.setCurrentText(selected)
+
     def activate(self, reason):
         if reason == QSystemTrayIcon.Trigger:
             self.settings()
 
     def preview_name(self):
         try:
-            text = filename(self.pattern_box.currentText(), datetime.now())
+            text = filename(self.pattern_box.currentText(), datetime.now(),
+                            dict(date="2026-03-19", sender="Muster GmbH", subject="Rechnung"))
         except ValueError as error:
             text = str(error)
         self.preview.setText(self.preview.fontMetrics().elidedText(text, Qt.ElideMiddle, 340))
@@ -165,10 +251,22 @@ class Desktop(QWidget):
                 raise ValueError("Choose an existing writable folder.")
             pattern = self.pattern_box.currentText().strip()
             filename(pattern, datetime.now())
+            options = self.options()
+            if needs_metadata(pattern) and (options["provider"] == "off" or not options["model"]):
+                raise ValueError("Choose a naming provider and model, or use a date-only pattern.")
+            if options["provider"] == "hetzner":
+                result = subprocess.run(["/usr/bin/python3", str(ROOT / "inference.py"), "save"],
+                                        input=json.dumps({"key": self.secret.text().strip()}),
+                                        text=True, capture_output=True, timeout=30)
+                if result.returncode:
+                    raise ValueError("Enter a Hetzner token and unlock GNOME Keyring.")
             PREFS.parent.mkdir(parents=True, exist_ok=True)
             data = f'output = {json.dumps(str(selected), ensure_ascii=False)}\n'
             data += f'filename = {json.dumps(pattern, ensure_ascii=False)}\n'
             data += f'cleanup = {str(self.paper.isChecked()).lower()}\n'
+            data += "\n[naming]\n"
+            for key, value in options.items():
+                data += f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
             tmp = PREFS.with_suffix(".tmp")
             tmp.write_text(data)
             tmp.replace(PREFS)
@@ -176,11 +274,13 @@ class Desktop(QWidget):
                 desktop_entry(AUTOSTART, True)
             else:
                 AUTOSTART.unlink(missing_ok=True)
-        except (OSError, ValueError, RuntimeError) as error:
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
             QMessageBox.warning(self, "ScanSnap", str(error))
             return
         self.output = selected
         self.pattern = pattern
+        self.provider = options
+        self.secret.clear()
         self.cleanup = self.paper.isChecked()
         self.hide()
         if not self.busy and not self.paused and not self.handoff:
@@ -223,7 +323,7 @@ class Desktop(QWidget):
             return
         self.retry.stop()
         self.worker.start("/usr/bin/python3", ["-u", str(ROOT / "worker.py"),
-                                              str(self.output), str(self.cleanup), self.pattern])
+                                              str(self.output), str(self.cleanup), self.pattern, json.dumps(self.provider)])
 
     def messages(self):
         while self.worker.canReadLine():
@@ -244,7 +344,7 @@ class Desktop(QWidget):
             else:
                 self.jammed = title == "Paused"
                 self.saved = title == "PDF saved"
-                self.busy = title in ("Scanning", "Processing", "OCR", "Saving PDF", "Paused")
+                self.busy = title in ("Scanning", "Processing", "OCR", "Saving PDF", "Naming", "Paused")
                 if self.jammed and self.quitting:
                     self.quit()
                     continue

@@ -48,6 +48,40 @@ to the logged-in user. The app does not mount shares or retry failed copies.
 After a delivery error, look for document.pdf in the retained .scanning-*
 directory. Files on other volumes may be visible while copying.
 
+## Naming from the document
+
+Naming is off by default. In the desktop settings choose the filename
+preset `{document_date} {sender} - {subject}` or edit it. The preview
+uses fictional examples. Select **Hetzner Inference**, paste the Inference
+token, click **Load models**, select a chat model and save. This requires
+`python3-gi` and `gir1.2-secret-1` on Ubuntu. The token is stored in
+GNOME Keyring as ScanSnap · Hetzner Inference. Clear the stored entry in
+Passwords and Keys to remove the credential. Switching naming off stops
+requests without deleting the token. Use a scan-time pattern when off.
+
+For **Local server**, enter a loopback URL such as
+`http://127.0.0.1:8080/v1`. The server must implement an OpenAI-compatible
+chat completions endpoint. Model IDs may be typed manually. The local
+option does not send an API key. Model discovery sends no document data.
+
+Only patterns using document fields trigger inference. After OCR the app
+sends layout-preserving text, including potentially sensitive data, to the
+selected endpoint. It sends at most 16,000 characters, favoring the beginning
+and end of longer documents. Images and PDF files stay on the computer
+until normal PDF delivery. No other provider is tried on failure.
+
+- `{document_date}` uses the issue date in YYYY-MM-DD format, falling back
+  to the scan date. `{date}` still means the scan date.
+- `{sender}` and `{company}` both use the issuing organization or person.
+- `{subject}` is a short description in the document language.
+
+The model is asked about the primary document in each batch. Review the
+results, particularly for mixed documents or multiple dates. Partial
+results can use “Unknown sender” and “Document”. If the model fails or
+returns no metadata the app uses the scan timestamp. The standalone
+listener and manual session recovery do not contact a model.
+Extracted values are sanitized and shortened for portable filenames.
+
 ## Standalone command-line listener
 
 ```bash

@@ -90,3 +90,27 @@ class TrayTest(unittest.TestCase):
                 prefs = tray.tomllib.loads(tray.PREFS.read_text())
                 self.assertEqual(prefs["filename"], "Letter {year}")
                 self.assertEqual(prefs["output"], tmp)
+
+    def test_naming_preferences_exclude_token(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tray.Path(tmp)
+            with patch.object(tray, "PREFS", root / "settings.toml"), \
+                 patch.object(tray, "AUTOSTART", root / "startup.desktop"), \
+                 patch.object(tray.subprocess, "run") as save:
+                save.return_value.returncode = 0
+                d = self.desktop
+                d.settings()
+                d.location.setText(tmp)
+                d.pattern_box.setCurrentText(tray.DOCUMENT_PATTERN)
+                d.service.setCurrentIndex(d.service.findData("hetzner"))
+                d.secret.setText("test-token")
+                d.models.setCurrentText("example-model")
+                d.save()
+                raw = tray.PREFS.read_text()
+                self.assertNotIn("test-token", raw)
+                self.assertNotIn("test-token", str(save.call_args.args))
+                self.assertEqual(tray.tomllib.loads(raw)["naming"]["model"], "example-model")
+                d.settings()
+                self.assertEqual(d.models.currentText(), "example-model")
+                self.assertFalse(d.secret.text())

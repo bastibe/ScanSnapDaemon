@@ -15,7 +15,8 @@ import time
 from PIL import Image
 
 from monitor import events
-from output import DEFAULT_PATTERN, deliver, filename
+import inference
+from output import DEFAULT_PATTERN, deliver, filename, needs_metadata
 from processing import prepare, whiten
 
 
@@ -260,7 +261,22 @@ def process(sides, work, cleanup):
         return PageQueue(pool, work, cleanup).finish(sides)
 
 
-def publish(sides, work, stem, cleanup=True, queue=None, folder=None):
+def document_name(pdf, pattern, when, config):
+    if not needs_metadata(pattern):
+        return filename(pattern, when)
+    if config and config.get("provider") in ("hetzner", "local") and config.get("model"):
+        status("Naming", "Reading document details…")
+        try:
+            fields = inference.from_pdf(pdf, config)
+            if fields:
+                return filename(pattern, when, fields)
+        except Exception as error:
+            print("Document naming failed:", type(error).__name__, flush=True)
+    status("Naming", "Using scan timestamp", timeout=3500)
+    return filename(DEFAULT_PATTERN, when)
+
+
+def publish(sides, work, stem, cleanup=True, queue=None, folder=None, naming=None):
     if not sides or len(sides) % 2:
         raise ValueError("Expected complete duplex pairs")
     pages = queue.finish(sides) if queue else process(sides, work, cleanup)
@@ -271,11 +287,12 @@ def publish(sides, work, stem, cleanup=True, queue=None, folder=None):
                                    text=True)
     if f"Pages: {len(pages)}" not in [" ".join(line.split()) for line in info.splitlines()]:
         raise RuntimeError("Unexpected PDF page count")
-    return deliver(pdf, folder or work.parent, stem + ".pdf")
+    name = document_name(pdf, *naming) if naming else stem + ".pdf"
+    return deliver(pdf, folder or work.parent, name)
 
 
 def scan(output, saved=None, cleanup=True, resume=None, control=None,
-         pattern=DEFAULT_PATTERN, local_work=None):
+         pattern=DEFAULT_PATTERN, local_work=None, provider=None):
     if resume:
         work = resume.resolve()
         marker = work / "session.json"
@@ -300,12 +317,12 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None,
         with ThreadPoolExecutor(max_workers=3) as pool:
             queue = PageQueue(pool, work, cleanup)
             sides = acquire(work, device, queue.submit)
-            name = filename(pattern, datetime.strptime(stamp, "%Y-%m-%d %H%M%S"))
-            destination = publish(sides, work, name[:-4], queue=queue, folder=output)
+            naming = (pattern, datetime.strptime(stamp, "%Y-%m-%d %H%M%S"), provider)
+            destination = publish(sides, work, stamp, queue=queue, folder=output, naming=naming)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise
-    print(f"Scanned {len(sides)} sides. Saved {destination}", flush=True)
+    print(f"Scanned {len(sides)} sides. PDF saved.", flush=True)
     shutil.rmtree(work)
     return destination.name
 
