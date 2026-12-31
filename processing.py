@@ -69,6 +69,15 @@ def whiten(image):
     # A soft white point suppresses bleed-through without binarizing ink.
     curve = np.clip((np.arange(256) - 12) * 255 / (216 - 12), 0, 255)
     clean = cv.LUT(normalized, curve.astype(np.uint8))
+    if image.mode == "RGB":
+        # Broad highlighter strokes can look like local paper. Protect regions
+        # of sustained color, using the original pixels under the mask.
+        chroma = cv.GaussianBlur(np.ptp(small, axis=2), (5, 5), 0)
+        weight = np.clip((chroma.astype(np.float32) - 30) / 20, 0, 1)
+        weight = cv.resize(weight, image.size)
+        for channel in range(3):
+            clean[:, :, channel] = (pixels[:, :, channel] * weight
+                                    + clean[:, :, channel] * (1 - weight))
     # Mask the outer millimeter of roller shadow without changing page size.
     if min(image.size) >= 1000:
         clean[:12] = clean[-12:] = 255

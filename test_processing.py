@@ -43,3 +43,13 @@ class PageTest(unittest.TestCase):
         result = whiten(image)
         self.assertEqual(result.mode, "L")
         self.assertEqual(result.getextrema(), (255, 255))
+
+    def test_broad_highlighter_strokes(self):
+        image = Image.new("RGB", (600, 900), (215, 220, 230))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((50, 200, 550, 300), fill=(220, 215, 150))
+        draw.rectangle((50, 400, 550, 500), fill=(135, 205, 230))
+        result = whiten(image)
+        self.assertEqual(result.getpixel((300, 250)), (220, 215, 150))
+        self.assertEqual(result.getpixel((300, 450)), (135, 205, 230))
+        self.assertEqual(result.getpixel((300, 600)), (255, 255, 255))
