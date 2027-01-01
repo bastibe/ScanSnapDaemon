@@ -33,9 +33,9 @@ class Overlay(QFrame):
         self.timer.stop()
         if title == "Scanning":
             text = detail if detail.endswith("scanned") else "Scanning…"
-        elif title in ("Processing", "OCR", "Saving PDF", "Naming", "Paused"):
+        elif title in ("Processing", "OCR", "Saving PDF", "Saving images", "Naming", "Paused"):
             text = detail
-        elif title in ("Ready for next document", "PDF saved"):
+        elif title in ("Ready for next document", "PDF saved", "Images saved"):
             text = title
         else:
             text = f"{title} — {detail}"

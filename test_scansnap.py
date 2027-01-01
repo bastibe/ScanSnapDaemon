@@ -7,6 +7,7 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw, ImageFont
 
 import scansnap
+import worker
 
 
 class ScanTest(unittest.TestCase):
@@ -16,6 +17,37 @@ class ScanTest(unittest.TestCase):
         self.output = Path(tmp.name)
         self.work = self.output / ".scanning-test"
         self.work.mkdir()
+
+    def test_image_command_preserves_pixels_and_blank_back(self):
+        front = Image.new("RGB", (4, 3), "white")
+        front.putpixel((0, 0), (12, 88, 123))
+        back = Image.new("RGB", front.size, "white")
+        def capture(device, batch, offset, on_side):
+            self.assertIsNone(on_side)
+            files = [batch / f"side-{i:06d}.pnm" for i in (1, 2)]
+            for image, path in zip((front, back), files):
+                image.save(path)
+            return files
+
+        state = {"scan": 0, "page-loaded": 1, "cover-open": 0}
+        with patch("worker.report"), patch("scansnap.events", return_value=(("scanner", state) for _ in range(1))), \
+             patch("worker.select.select", return_value=([1], [], [])), \
+             patch("worker.sys.stdin") as stdin, patch("scansnap.capture", capture), \
+             patch("scansnap.publish") as publish:
+            stdin.readline.return_value = "images\n"
+            name = scansnap.scan(self.output, control=worker.Control(), pattern="{subject}")
+            publish.assert_not_called()
+        paths = sorted(self.output.glob("*.png"))
+        self.assertEqual(len(paths), 2)
+        self.assertEqual(name, paths[1].name)
+        self.assertTrue(name.endswith(" - 002.png"))
+        for path, expected in zip(paths, (front, back)):
+            with Image.open(path) as image:
+                self.assertEqual(image.mode, "RGB")
+                self.assertEqual(image.size, expected.size)
+                self.assertEqual(image.tobytes(), expected.transpose(Image.Transpose.ROTATE_180).tobytes())
+        copy = scansnap.deliver(paths[0], self.output, paths[0].name)
+        self.assertTrue(copy.name.endswith(" - 001 (2).png"))
 
     def test_pdf_and_collision(self):
         existing = self.output / "test.pdf"

@@ -26,6 +26,17 @@ class TrayTest(unittest.TestCase):
             self.desktop = tray.Desktop()
         self.addCleanup(self.desktop.deleteLater)
 
+    def test_scan_actions(self):
+        d = self.desktop
+        self.assertFalse(d.images.isEnabled())
+        for action, command in ((d.images, b"images\n"), (d.manual, b"scan\n")):
+            d.update_state("Ready", ready=True, loaded=True)
+            with patch.object(d.worker, "write") as write:
+                action.trigger()
+                write.assert_called_once_with(command)
+            self.assertFalse(d.manual.isEnabled())
+            self.assertFalse(d.images.isEnabled())
+
     def test_pause_resume(self):
         d = self.desktop
         with patch.object(d.worker, "start") as start:

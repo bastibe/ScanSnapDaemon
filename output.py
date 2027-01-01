@@ -1,4 +1,4 @@
-"""PDF naming and delivery to local or mounted folders."""
+"""File naming and delivery to local or mounted folders."""
 import errno
 import os
 import re
@@ -55,18 +55,19 @@ def filename(pattern, when, fields=None):
 
 
 def candidates(folder, name):
+    stem, suffix = os.path.splitext(name)
     yield folder / name
     i = 2
     while True:
-        yield folder / f"{name[:-4]} ({i}).pdf"
+        yield folder / f"{stem} ({i}){suffix}"
         i += 1
 
 
-def deliver(pdf, folder, name):
+def deliver(source_path, folder, name):
     """Use atomic hard links locally. Mounted SMB folders may lack link support."""
     for dest in candidates(folder, name):
         try:
-            os.link(pdf, dest)
+            os.link(source_path, dest)
             return dest
         except FileExistsError:
             continue
@@ -81,12 +82,12 @@ def deliver(pdf, folder, name):
         except FileExistsError:
             continue
         try:
-            with target, pdf.open("rb") as source:
+            with target, source_path.open("rb") as source:
                 shutil.copyfileobj(source, target)
                 target.flush()
                 os.fsync(target.fileno())
-            if dest.stat().st_size != pdf.stat().st_size:
-                raise OSError("Incomplete PDF transfer")
+            if dest.stat().st_size != source_path.stat().st_size:
+                raise OSError("Incomplete file transfer")
             return dest
         except BaseException:
             dest.unlink(missing_ok=True)

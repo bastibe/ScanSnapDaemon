@@ -156,6 +156,8 @@ class Desktop(QWidget):
         self.open_action = self.menu.addAction("Open ScanSnap", self.settings)
         self.menu.addSeparator()
         self.manual = self.menu.addAction("Scan now", self.scan)
+        self.images = self.menu.addAction("Scan as PNG", lambda: self.scan(images=True))
+        self.images.setToolTip("Save both sides in color, rotated 180° only, including blank backs")
         self.pause_action = self.menu.addAction("Pause automatic scanning", self.pause)
         self.menu.addSeparator()
         self.folder = self.menu.addAction("Open scans folder", self.open_folder)
@@ -183,7 +185,7 @@ class Desktop(QWidget):
         self.summary = QLabel()
         layout.addWidget(self.summary)
         row = QHBoxLayout()
-        for action in (self.manual, self.pause_action):
+        for action in (self.manual, self.images, self.pause_action):
             button = QToolButton()
             button.setDefaultAction(action)
             row.addWidget(button)
@@ -419,6 +421,7 @@ class Desktop(QWidget):
             self.icon_state = state
             self.tray.setIcon(scanner_icon(state))
         self.manual.setEnabled(ready and loaded)
+        self.images.setEnabled(ready and loaded)
         self.pause_action.setText("Resume automatic scanning" if self.paused else "Pause automatic scanning")
         self.pause_action.setEnabled(not self.busy)
 
@@ -463,10 +466,10 @@ class Desktop(QWidget):
                 self.update_state("Scanner unavailable")
             else:
                 self.jammed = title == "Paused"
-                self.saved = title == "PDF saved"
-                if self.saved and self.check_duplicates:
+                self.saved = title in ("PDF saved", "Images saved")
+                if title == "PDF saved" and self.check_duplicates:
                     self.check_pdf(self.active_output / detail)
-                self.busy = title in ("Scanning", "Processing", "OCR", "Saving PDF", "Naming", "Paused")
+                self.busy = title in ("Scanning", "Processing", "OCR", "Saving PDF", "Saving images", "Naming", "Paused")
                 if self.jammed and self.quitting:
                     self.quit()
                     continue
@@ -509,9 +512,10 @@ class Desktop(QWidget):
             self.retry.start(100 if self.restarting or (self.saved and not code) else 5000)
         self.restarting = False
 
-    def scan(self):
+    def scan(self, *, images=False):
         if self.manual.isEnabled():
-            self.worker.write(b"scan\n")
+            self.worker.write(b"images\n" if images else b"scan\n")
+            self.images.setEnabled(False)
             self.manual.setEnabled(False)
 
     def release(self):

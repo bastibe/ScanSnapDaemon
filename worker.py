@@ -21,6 +21,7 @@ def report(title, detail="", current=0, total=0, timeout=0):
 
 
 class Control:
+    images = False
     previous = None
     listening = True
 
@@ -29,7 +30,9 @@ class Control:
             report("Idle", state)
             self.previous = state
         if select.select([sys.stdin], [], [], 0)[0]:
-            if sys.stdin.readline().strip() == "scan":
+            command = sys.stdin.readline().strip()
+            if command in ("scan", "images"):
+                self.images = command == "images" and bool(state["page-loaded"]) and not state["cover-open"]
                 return True
             raise StopListening
         return False
@@ -59,7 +62,7 @@ if __name__ == "__main__":
                             pattern=sys.argv[3] if len(sys.argv) > 3 else scansnap.DEFAULT_PATTERN,
                             provider=provider,
                             local_work=Path.home() / ".local/state/scansnap")
-        report("PDF saved", name, timeout=4000)
+        report("Images saved" if control.images else "PDF saved", name, timeout=4000)
     except StopListening:
         pass
     except Exception as error:

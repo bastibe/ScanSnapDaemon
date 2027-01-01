@@ -140,6 +140,16 @@ After moving the checkout, repeat `--install` to refresh both entries.
 ![Scanning overlay](docs/images/scanning.png)
 ![Processing overlay](docs/images/processing.png)
 
+### Scan as PNG
+
+Load paper and click **Scan as PNG** in Settings for a one-off image scan.
+Each side, including blank backs, becomes a lossless 300 dpi color PNG in
+the saved destination. Files use the scan time and side number, for example
+`2026-02-03 040506 - 001.png`. The app rotates each side 180° and leaves
+all other pixels untouched. It skips cleanup, OCR, AI naming and duplicate
+checks. Jam recovery works as usual. **Scan now** and the blue button
+still create PDFs.
+
 ### Settings and tray controls
 
 ![ScanSnap settings with default filename and local processing](docs/images/settings.png)
@@ -171,7 +181,7 @@ Other fields are `{year}`, `{month}`, `{day}`, `{hour}`, `{minute}` and
 `{second}`. The extension is optional. Reused names get (2), (3) and so on.
 
 The desktop worker stages scans in `~/.local/state/scansnap/`. Only the
-finished PDF goes to the destination. A mounted folder needs to be available
+finished PDF or PNG files go to the destination. A mounted folder needs to be available
 to the logged-in user. The app does not mount shares or retry failed copies.
 After a delivery error, look for document.pdf in the retained .scanning-*
 directory. Files on other volumes may be visible while copying.

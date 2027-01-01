@@ -293,6 +293,16 @@ def publish(sides, work, stem, cleanup=True, queue=None, folder=None, naming=Non
     return deliver(pdf, folder or work.parent, name)
 
 
+def save_images(sides, work, output, stamp):
+    for index, side in enumerate(sides, 1):
+        status("Saving images", f"Saving image {index} of {len(sides)}", index - 1, len(sides))
+        path = work / f"{stamp} - {index:03d}.png"
+        with Image.open(side) as image:
+            image.transpose(Image.Transpose.ROTATE_180).save(path, dpi=(300, 300), compress_level=1)
+        destination = deliver(path, output, path.name)
+    return destination
+
+
 def scan(output, saved=None, cleanup=True, resume=None, control=None,
          pattern=DEFAULT_PATTERN, local_work=None, provider=None):
     if resume:
@@ -302,6 +312,7 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None,
             raise ValueError("Expected a ScanSnap session directory")
         metadata = json.loads(marker.read_text())
         stamp = datetime.strptime(metadata["stamp"], "%Y-%m-%d %H%M%S").strftime("%Y-%m-%d %H%M%S")
+        images = metadata.get("images", False)
         cleanup = metadata["cleanup"]
         pattern = metadata.get("pattern", DEFAULT_PATTERN)
         output = Path(metadata.get("output", work.parent))
@@ -312,19 +323,24 @@ def scan(output, saved=None, cleanup=True, resume=None, control=None,
         root = local_work or output
         root.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix=".scanning-", dir=root))
-        metadata = dict(stamp=stamp, cleanup=cleanup, output=str(output), pattern=pattern)
+        images = getattr(control, "images", False)
+        metadata = dict(images=images, stamp=stamp, cleanup=cleanup, output=str(output), pattern=pattern)
         (work / "session.json").write_text(json.dumps(metadata))
     print("Scanning into", work, flush=True)
     try:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            queue = PageQueue(pool, work, cleanup)
-            sides = acquire(work, device, queue.submit)
-            naming = (pattern, datetime.strptime(stamp, "%Y-%m-%d %H%M%S"), provider)
-            destination = publish(sides, work, stamp, queue=queue, folder=output, naming=naming)
+        if images:
+            sides = acquire(work, device)
+            destination = save_images(sides, work, output, stamp)
+        else:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                queue = PageQueue(pool, work, cleanup)
+                sides = acquire(work, device, queue.submit)
+                naming = (pattern, datetime.strptime(stamp, "%Y-%m-%d %H%M%S"), provider)
+                destination = publish(sides, work, stamp, queue=queue, folder=output, naming=naming)
     except BaseException:
         print("Unfinished scan retained in", work, flush=True)
         raise
-    print(f"Scanned {len(sides)} sides. PDF saved.", flush=True)
+    print(f"Scanned {len(sides)} sides. Saved {destination.name}.", flush=True)
     shutil.rmtree(work)
     return destination.name
 
@@ -351,7 +367,7 @@ if __name__ == "__main__":
                          pattern=args.filename)
             args.resume = None
             if args.once:
-                status("PDF saved", saved, timeout=4000)
+                status("Images saved" if saved.endswith(".png") else "PDF saved", saved, timeout=4000)
                 break
     except KeyboardInterrupt:
         pass
