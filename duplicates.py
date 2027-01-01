@@ -1,4 +1,5 @@
 """Local, advisory duplicate checks. No document text is written to the cache."""
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from zlib import crc32
 
 
 def version(path):
@@ -21,9 +23,11 @@ def fingerprint(text):
         normalized = "".join(c for c in page if c.isalnum())
         if len(normalized) < 60:
             return None  # Sparse OCR cannot reliably distinguish photos or forms.
-        # Keep numeric changes significant even in long, otherwise identical bills.
-        numbers = hash(tuple(re.findall(r"\d+", normalized)))
-        grams = {hash(normalized[i:i+5]) for i in range(len(normalized) - 4)}
+        # Extract before stripping separators. OCR can read columns in a
+        # different order, so compare counts rather than sequences.
+        numbers = Counter(hash(token) for token in re.findall(r"\d+", page))
+        # Sample the same fragments across process restarts.
+        grams = {crc32(normalized[i:i+5].encode()) for i in range(len(normalized) - 4)}
         result.append((numbers, frozenset(sorted(grams)[:512])))
     return result
 
@@ -33,9 +37,17 @@ def similarity(left, right):
         return 0
     scores = []
     for (numbers, a), (other_numbers, b) in zip(left, right):
+        overlap = 2 * len(a & b) / (len(a) + len(b))
         if numbers != other_numbers:
-            return 0
-        scores.append(2 * len(a & b) / (len(a) + len(b)))
+            # A single substituted number can be a different invoice.
+            # Allow segmentation noise only on very similar, number-rich pages.
+            missing = (numbers - other_numbers).total()
+            added = (other_numbers - numbers).total()
+            count = max(numbers.total(), other_numbers.total())
+            if (missing == added == 1 or overlap < 0.95
+                    or max(missing, added) > min(3, count * 0.05)):
+                return 0
+        scores.append(overlap)
     return min(scores)
 
 

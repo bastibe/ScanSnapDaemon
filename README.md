@@ -65,8 +65,10 @@ scan to Trash requires confirmation and an unchanged pair of files. There
 is no permanent deletion fallback if the destination does not support Trash.
 
 Matching requires the same page count, at least 60 recognized letters or
-digits on every page, matching digit sequences, and high overlap of
-five-character text fragments on every corresponding page. This can miss
+digits on every page, and high overlap of five-character text fragments
+on every corresponding page. Numbers are compared independently of column
+order. A single substituted number rules out a match. Very similar pages
+with many numbers allow a few OCR splits or merges. This can miss
 handwriting, image-only pages and OCR errors in numbers. Matching text alone
 cannot establish that signatures, annotations or images are identical.
 
