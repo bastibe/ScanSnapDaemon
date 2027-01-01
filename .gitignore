@@ -6,3 +6,5 @@ interruption-*/
 *.pnm
 *.part
 *.pdf
+*.[eE][xX][eE]
+Screenshot From *.png

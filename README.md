@@ -1,41 +1,166 @@
-# ScanSnap S1300i on Ubuntu
+# ScanSnap Daemon
 
-## Installation and desktop app
+Turn a **Fujitsu ScanSnap S1300i** into a one-button PDF scanner on Linux.
+Open the feeder, load a document and press the blue button. One batch
+produces one searchable PDF in `~/Scans` or a folder you choose.
 
-Complete the firmware setup below once. Install the runtime packages on Ubuntu.
+[Installation](#installation) · [User manual](#user-manual) · [Jam recovery](#jam-recovery) · [Troubleshooting](#troubleshooting)
+
+This unofficial desktop app uses SANE over USB. Scanning, cleanup, German
+and English OCR, and duplicate checks run locally. [AI naming](#naming-from-the-document)
+is optional and off by default.
+
+## Installation
+
+These instructions target Ubuntu 26.10 with GNOME. Run the steps in the
+same terminal as your regular desktop user. If SANE already scans with
+this device, skip steps 2–4.
+
+### 1. Install dependencies and get the app
+
+Use Python 3.11 or newer. Install the packages for the system Python,
+which runs the scanner worker.
 
 ```bash
-sudo apt install sane-utils libsane1 python3 python3-pil poppler-utils python3-pyside6.qtwidgets \
-    python3-opencv python3-numpy ocrmypdf tesseract-ocr-deu tesseract-ocr-eng \
-    tesseract-ocr-osd fonts-dejavu-core
-./scansnap-desktop --install
-./scansnap-desktop --background
+sudo apt update
+sudo apt install git curl unshield usbutils sane-utils libsane1 udev libglib2.0-bin \
+    python3 python3-pil python3-numpy python3-opencv python3-pyside6.qtwidgets \
+    python3-pyside6.qtnetwork qt6-qpa-plugins poppler-utils ocrmypdf \
+    tesseract-ocr-deu tesseract-ocr-eng tesseract-ocr-osd fonts-dejavu-core
+git clone https://github.com/bastibe/ScanSnapDaemon.git
+cd ScanSnapDaemon
 ```
 
-The installer adds ScanSnap to the current user's application launcher
-and login startup. Both entries point at this checkout. Repeat installation
-after moving it. To remove the entries, quit and remove
-`~/.local/share/applications/scansnap.desktop` and
-`~/.config/autostart/scansnap.desktop`.
+If you already have the source, enter that directory instead of cloning.
+Keep the checkout where you want the app to live.
+
+### 2. Identify the scanner
+
+Connect power and USB, open the feeder and leave it empty. The first
+command should show `04c5:128d`. The others check Ubuntu's SANE backend
+and the firmware path for the system-wide option below.
+
+```bash
+lsusb -d 04c5:128d
+grep -x epjitsu /etc/sane.d/dll.conf
+grep -B1 '0x128d' /etc/sane.d/epjitsu.conf
+```
+
+### 3. Get the S1300i firmware from PFU
+
+The driver is SANE's **epjitsu** backend. It needs `1300i_0D12.nal` on
+disk whenever the scanner powers up. The S1300 without the **i** uses
+different firmware. The [SANE manual](https://manpages.debian.org/buster/libsane-common/sane-epjitsu.5.en.html)
+identifies the firmware as Fujitsu copyright. This repository does not
+include it. If you already have the file, go to step 4 from the directory
+containing it.
+
+Review the terms on [PFU's ScanSnap Home download page](https://www.pfu.ricoh.com/imaging/ssacc/en/sshoffline.html)
+for end-of-support scanners. The following downloads the Windows 4.1.0
+offline installer directly from PFU. Allow at least 6 GB free in your
+home directory. The [helper](extract_firmware.py) checks the installer
+hash and uses `unshield` to unpack it without running Windows code.
+
+```bash
+repo="$PWD"
+work=$(mktemp -d "$HOME/scansnap-firmware.XXXXXXXX")
+cd "$work"
+curl -fLO https://origin.pfultd.com/downloads/ss/sshinst/w-410/WinSSHOfflineInstaller_4_1_0.exe
+TMPDIR="$work" python3 "$repo/extract_firmware.py" WinSSHOfflineInstaller_4_1_0.exe
+echo 'cbea48c6cee675c2ea970944b49b805d665ee659f753a50b83c176973f507591  1300i_0D12.nal' | sha256sum -c -
+```
+
+Expect `1300i_0D12.nal: OK`. This checksum identifies the tested copy.
+If verification fails, stop and check the installer version.
+
+### 4. Configure SANE and verify detection
+
+**Per-user setup (recommended)** keeps the system configuration untouched.
+These commands create or replace the app's two SANE configuration files.
+
+
+```bash
+config="$HOME/.local/share/scansnap/sane"
+install -Dm644 1300i_0D12.nal "$config/1300i_0D12.nal"
+printf 'epjitsu\n' > "$config/dll.conf"
+printf 'firmware %s/1300i_0D12.nal\nusb 0x04c5 0x128d\n' "$config" > "$config/epjitsu.conf"
+export SANE_CONFIG_DIR="$config"
+scanimage -L
+scanimage -A
+```
+
+Expect an `epjitsu:` device and options including `ADF Duplex` and
+`scan`. The app finds this directory automatically unless you set
+`SANE_CONFIG_DIR` yourself. For other SANE clients, export the variable
+in their shell first. This configuration enables only epjitsu.
+
+<details>
+<summary>Alternative — install for all users</summary>
+
+If step 2 shows the firmware path below and epjitsu is enabled, use
+these commands **instead of** the per-user setup.
+
+```bash
+sudo install -Dm644 1300i_0D12.nal /usr/share/sane/epjitsu/1300i_0D12.nal
+unset SANE_CONFIG_DIR
+scanimage -L
+```
+
+</details>
+
+### 5. Start ScanSnap
+
+Return to the checkout (`cd "$repo"` if you used the extraction helper).
+Once detection works, you can discard the temporary download directory
+shown by `echo "$work"`.
+
+```bash
+./scansnap-desktop --install
+./scansnap-desktop
+```
+
+The first command adds the application launcher and enables startup at
+login. The second opens Settings. For tray-only startup use
+`./scansnap-desktop --background`. A logged-in desktop session is required.
+After moving the checkout, repeat `--install` to refresh both entries.
+
+## User manual
+
+### Scan a document
+
+1. Open the feeder and wait for **Ready**. Load the sheets for one PDF.
+2. Press the blue button once or click **Scan now** with paper loaded.
+3. Watch the corner overlay. It counts sides as the scanner feeds sheets.
+   OCR starts during scanning. When the feeder empties, the batch ends
+   and the progress bar tracks the remaining work, including blank sides.
+4. Wait for **Ready** before starting the next document. Use **Open scans
+   folder** to find the PDF.
+
+![Scanning overlay](docs/images/scanning.png)
+![Processing overlay](docs/images/processing.png)
+
+### Settings and tray controls
+
+![ScanSnap settings with default filename and local processing](docs/images/settings.png)
 
 On Ubuntu GNOME, double-click or middle-click the tray icon to open
 ScanSnap directly. A single click opens the AppIndicator menu with
 **Open ScanSnap** first. On other desktops use normal tray activation.
 Launching **ScanSnap** again also opens the existing settings window. Closing it leaves the listener running. Settings are saved in
 `~/.config/scansnap/settings.toml` and apply to the next document.
-**Pause automatic scanning** releases the USB device. **Open NAPS2**
-releases it before launching NAPS2 with the scanner firmware configuration.
-The previous monitoring state returns when that process exits. Close
-existing NAPS2 instances first. **Scan now** uses the normal PDF workflow.
+**Pause automatic scanning** releases the USB device. Use it
+before opening another scanner application. Close that application and
+click **Resume automatic scanning** to return control to ScanSnap.
 **Quit** waits for active processing to finish. Quitting while jammed
 leaves the session on disk for recovery.
 
-The desktop app can start with the scanner closed. It monitors USB events
-with udevadm and retries SANE every five seconds when unavailable.
-Only run one scanner client at a time. Quit the tray app before running
-the command-line listener, monitor or recovery commands below.
+![Tray icons for closed, ready, processing, paused and warning states](docs/images/icons.png)
 
-## Filename and destination
+The app can start with the scanner closed. It monitors USB events and
+retries SANE every five seconds when unavailable. Uncheck **Start
+automatically at login** and click **Save** for manual startup.
+
+### Filename and destination
 
 In Settings, choose an existing writable folder or paste an absolute
 filesystem path. Select a filename preset or type your own. The preview
@@ -50,7 +175,53 @@ to the logged-in user. The app does not mount shares or retry failed copies.
 After a delivery error, look for document.pdf in the retained .scanning-*
 directory. Files on other volumes may be visible while copying.
 
-## Duplicate detection
+### Paper cleanup and OCR
+
+Clear **Whiten paper and remove edge shadows** for photos, pale ink or
+marks near the edge. Click **Save** to apply changes to future scans.
+
+The scanner captures both sides at 300 dpi in color with A4 width and
+automatic length. As each side finishes, the listener trims detected
+trailing scanner backing, skips likely blank sides and converts pages
+without substantial color to grayscale. It uses local OCRmyPDF and
+Tesseract for orientation, deskewing and German and English search text.
+Both sides are turned 180 degrees for normal loading before orientation
+detection. Pages with little text keep that default. High-confidence
+orientation results can override it.
+Up to three sides process concurrently while the feeder runs. The PDF
+uses only complete duplex pairs in feeder order. If a sheet jams after
+its front has reached OCR, that result is ignored when the sheet is
+rescanned. Restarting a session reprocesses its completed sheets.
+
+Paper whitening runs before OCR. It estimates the background locally,
+reduces bleed-through and masks the outer 1 mm of full-size scans.
+Use `--keep-background` on the command line for photographs, pale inks
+or content at the edge. This disables whitening and edge masking only.
+
+Blank and color detection are heuristics tuned on the S1300i. The analysis
+ignores about 6 mm at each side and 3 mm at the top and bottom to avoid
+roller shadows. Faint or marginal marks may be missed. Check important
+documents before discarding paper. Sparse text may not trigger rotation.
+If every side looks blank or processing fails, the listener exits
+and leaves raw pages in the printed hidden .scanning-* directory for manual
+recovery. Check free space first (roughly 60 MB per duplex A4 sheet plus
+temporary PDF files). These directories can contain sensitive documents.
+
+### Jam recovery
+
+If a sheet misfeeds, open the chute. Wait for the overlay to report the
+number of **complete sheets** saved. Clear the path and close the cover.
+Reload the remaining sheets, starting with the interrupted sheet, then
+press the blue button. The listener waits indefinitely. A normal empty
+feeder after resuming finishes the same document. No power cycle is needed
+for the tested cover interruption. Repeat these steps as often as needed within one job.
+
+Each attempt writes to its own feed directory. The listener counts only
+consecutive pairs of decodable sides, before blank filtering. A partial
+front or back is excluded. It cannot detect two sheets passing together
+as a single completed sheet. Check the saved count before reloading.
+
+### Duplicate detection
 
 The desktop app checks new PDFs against earlier PDFs directly in the same
 folder, even when their filenames differ. Disable **Check for duplicate PDFs
@@ -64,6 +235,8 @@ filename to inspect it. Closing the window keeps both files. Moving the new
 scan to Trash requires confirmation and an unchanged pair of files. There
 is no permanent deletion fallback if the destination does not support Trash.
 
+![Possible duplicate with both files saved](docs/images/duplicate.png)
+
 Matching requires the same page count, at least 60 recognized letters or
 digits on every page, and high overlap of five-character text fragments
 on every corresponding page. Numbers are compared independently of column
@@ -72,13 +245,18 @@ with many numbers allow a few OCR splits or merges. This can miss
 handwriting, image-only pages and OCR errors in numbers. Matching text alone
 cannot establish that signatures, annotations or images are identical.
 
-## Naming from the document
+### Naming from the document
+
+For Hetzner, install the keyring integration first.
+
+```bash
+sudo apt install python3-gi gir1.2-secret-1 gnome-keyring
+```
 
 Naming is off by default. Check **Use AI for document naming** and choose the filename
 preset `{document_date} {sender} - {subject}` or edit it. The preview
 uses fictional examples. Select **Hetzner Inference**, paste the Inference
-token, click **Load models**, select a chat model and save. This requires
-`python3-gi` and `gir1.2-secret-1` on Ubuntu. The token is stored in
+token, click **Load models**, select a chat model and save. The token is stored in
 GNOME Keyring as ScanSnap · Hetzner Inference. Clear the stored entry in
 Passwords and Keys to remove the credential. Uncheck **Use AI for document naming** and save to stop requests for
 new scans. Your model, prompt, token and filename pattern are retained.
@@ -119,60 +297,22 @@ returns no metadata the app uses the scan timestamp. The standalone
 listener and manual session recovery do not contact a model.
 Extracted values are sanitized and shortened for portable filenames.
 
-## Standalone command-line listener
+## Troubleshooting
 
-```bash
-python3 scansnap.py
-```
+**Scanner unavailable** — Check power and USB with step 2, then verify
+firmware discovery with step 4. Quit the tray app before running any
+scanner commands. Only one client can use the scanner at a time.
 
-Open the S1300i before launching. The program finds the user configuration
-below automatically unless SANE_CONFIG_DIR is already set. Close other
-scanner clients including monitor.py. Load paper and press the blue button.
-Each batch produces a timestamped PDF in ~/Scans. Ctrl+C stops the listener.
-Use `--once` for one document or `--output DIRECTORY` to change the destination.
-Use `--filename 'Scan {date} {time}'` to set the name. The standalone
-listener stages raw images inside its output directory.
+**Button does nothing** — From the checkout, open the scanner and run
+`python3 monitor.py`. Press the button once without paper. Look for
+`scan` changing from 0 to 1. Stop with Ctrl+C before restarting ScanSnap.
 
-The scanner captures both sides at 300 dpi in color with A4 width and
-automatic length. As each side finishes, the listener trims detected
-trailing scanner backing, skips likely blank sides and converts pages
-without substantial color to grayscale. It uses local OCRmyPDF and
-Tesseract for orientation, deskewing and German and English search text.
-Both sides are turned 180 degrees for normal loading before orientation
-detection. Pages with little text keep that default. High-confidence
-orientation results can override it.
-Up to three sides process concurrently while the feeder runs. The PDF
-uses only complete duplex pairs in feeder order. If a sheet jams after
-its front has reached OCR, that result is ignored when the sheet is
-rescanned. Restarting a session reprocesses its completed sheets.
+**No tray icon** — Check that GNOME's AppIndicator extension is enabled.
+You can always launch ScanSnap again to reopen Settings.
 
-Paper whitening runs before OCR. It estimates the background locally,
-reduces bleed-through and masks the outer 1 mm of full-size scans.
-Use `python3 scansnap.py --keep-background` for photographs, pale inks
-or content at the edge. This disables whitening and edge masking only.
-
-Blank and color detection are heuristics tuned on the S1300i. The analysis
-ignores about 6 mm at each side and 3 mm at the top and bottom to avoid
-roller shadows. Faint or marginal marks may be missed. Check important
-documents before discarding paper. Sparse text may not trigger rotation.
-If every side looks blank or processing fails, the listener exits
-and leaves raw pages in the printed hidden .scanning-* directory for manual
-recovery. Check free space first (roughly 60 MB per duplex A4 sheet plus
-temporary PDF files). These directories can contain sensitive documents.
-
-### Jam recovery
-
-If a sheet misfeeds, open the chute. Wait for the overlay to report the
-number of **complete sheets** saved. Clear the path and close the cover.
-Reload the remaining sheets, starting with the interrupted sheet, then
-press the blue button. The listener waits indefinitely. A normal empty
-feeder after resuming finishes the same document. No power cycle is needed
-for the tested cover interruption.
-
-Each attempt writes to its own feed directory. The listener counts only
-consecutive pairs of decodable sides, before blank filtering. A partial
-front or back is excluded. It cannot detect two sheets passing together
-as a single completed sheet. Check the saved count before reloading.
+**Interrupted session** — Look for retained sessions with
+`ls -ld ~/.local/state/scansnap/.scanning-*`. For a delivery failure,
+check for a completed `document.pdf` before attempting a rescan.
 
 If the listener exits mid-feed, use the directory printed in the terminal
 to resume explicitly. Replace the example path with the actual one.
@@ -186,6 +326,20 @@ Only resume a session after its original process has stopped. The listener
 leaves old sessions alone on normal startup to avoid combining documents.
 Keep unrelated files out of session directories. After a successful save
 the application removes the entire session, including incomplete sides.
+
+## Standalone command-line listener
+
+```bash
+python3 scansnap.py
+```
+
+Open the S1300i before launching. The program finds the user configuration
+automatically unless SANE_CONFIG_DIR is already set. Close other
+scanner clients including monitor.py. Load paper and press the blue button.
+Each batch produces a timestamped PDF in ~/Scans. Ctrl+C stops the listener.
+Use `--once` for one document or `--output DIRECTORY` to change the destination.
+Use `--filename 'Scan {date} {time}'` to set the name. The standalone
+listener stages raw images inside its output directory.
 
 ### Desktop feedback
 
@@ -205,151 +359,11 @@ in that environment if you use it.
 
 Run `python3 -m unittest` for tests without hardware.
 
-## Check the connection
+See [hardware notes and raw duplex tests](docs/hardware.md) for SANE
+options, firmware hashes and manual interruption tests.
 
-Open the feeder and plug in the USB data cable. No paper is needed for discovery.
-On Ubuntu 26.10, install the tools and check the vendor and product ID.
+## Remove the desktop integration
 
-```bash
-sudo apt install sane-utils libsane1 usbutils unshield python3 curl
-lsusb -d 04c5:128d
-grep -x epjitsu /etc/sane.d/dll.conf
-grep -B1 '0x128d' /etc/sane.d/epjitsu.conf
-```
-
-The expected backend is epjitsu. The S1300i uses 1300i_0D12.nal.
-The S1300 without the i uses a different firmware file. USB enumeration
-alone works without firmware. SANE needs the file available even after a reboot.
-
-## Extract the firmware
-
-PFU lists [ScanSnap Home 4.1.0 under end-of-support scanners](https://www.pfu.ricoh.com/imaging/ssacc/en/sshoffline.html).
-Use Python 3.11 or newer. Start in this repository. Use a fresh directory with at least 6 GB free.
-The extraction helper reads nested InstallShield cabinets with unshield.
-It never launches the Windows executables. Keep the vendor binaries outside Git.
-
-```bash
-helper="$PWD/extract_firmware.py"
-work=$(mktemp -d)
-cd "$work"
-curl -fLO https://origin.pfultd.com/downloads/ss/sshinst/w-410/WinSSHOfflineInstaller_4_1_0.exe
-python3 "$helper" WinSSHOfflineInstaller_4_1_0.exe
-sha256sum 1300i_0D12.nal
-```
-
-## Install for this user
-
-From the same directory, configure a dedicated SANE search path.
-This limits the test to the epjitsu backend and leaves /etc untouched.
-
-```bash
-config="$HOME/.local/share/scansnap/sane"
-install -Dm644 1300i_0D12.nal "$config/1300i_0D12.nal"
-printf 'epjitsu\n' > "$config/dll.conf"
-printf 'firmware %s/1300i_0D12.nal\nusb 0x04c5 0x128d\n' "$config" > "$config/epjitsu.conf"
-```
-
-In each new shell, set the variable before using scanimage or launching a scanner app.
-
-```bash
-export SANE_CONFIG_DIR="$HOME/.local/share/scansnap/sane"
-scanimage -L
-scanimage -A
-```
-
-## Optional system-wide installation
-
-If the paths in the first check match, this single command from the extraction
-directory makes the firmware available through Ubuntu's default configuration.
-No custom environment variable is needed with this approach.
-
-```bash
-sudo install -Dm644 1300i_0D12.nal /usr/share/sane/epjitsu/1300i_0D12.nal
-unset SANE_CONFIG_DIR
-scanimage -L
-```
-
-## Observations on this S1300i
-
-The two firmware copies under x86_comp and x64_comp matched byte for byte.
-The file is 65,793 bytes. These SHA-256 values identify the files tested here,
-not independently published manufacturer signatures.
-
-```text
-176b61dd3c122c6766b2bcf78788bd03a5c1945de5d11eb392fb1b5d805057a9  WinSSHOfflineInstaller_4_1_0.exe
-cbea48c6cee675c2ea970944b49b805d665ee659f753a50b83c176973f507591  1300i_0D12.nal
-```
-
-SANE reported ADF Front, ADF Back and ADF Duplex. Modes are Lineart,
-Gray and Color. The exposed range is 50–600 dpi. Defaults are 300 dpi,
-Lineart, ADF Front and a fixed 292.062 mm page height. Set page height to
-0 for automatic length detection. Device numbers can change on reconnect.
-
-The hardware sensors are scan, page-loaded, top-edge, cover-open and
-power-save. There is no dedicated double-feed sensor in the option list.
-
-## Test the button without scanning
-
-From this repository, run the following and press the button once.
-
-```bash
-SANE_CONFIG_DIR="$HOME/.local/share/scansnap/sane" python3 monitor.py
-```
-
-Look for scan changing from 0 to 1. The monitor polls the SANE options
-every 100 ms. Stop with Ctrl+C before starting another scanner client.
-
-One physical press produced scan 0 → 1 → 0 on this unit. The power-save
-sensor also changed to 1 shortly afterward. No images were acquired.
-Duplex output, automatic length detection and recovery after opening the
-cover still need testing with paper.
-
-## Duplex acquisition tests
-
-On this installation, scanimage with --page-height 0 and --format=png
-aborted on the first side with libpng reporting "No IDATs written into file".
-The .png.part file was invalid. The scanner briefly disappeared from SANE,
-then became accessible again with top-edge active. Treat partial files as
-incomplete and check the paper path before retrying.
-
-Working command for two sheets in a fresh directory, with SANE_CONFIG_DIR
-set as above. Request a fifth side to exercise the empty feeder.
-
-```bash
-umask 077
-scanimage --source 'ADF Duplex' --mode Color --resolution 300 \
-  --page-width 210 --page-height 0 --format=pnm \
-  --batch='side-%02d.pnm' --batch-count=5 -v
-```
-
-All four RGB images decoded. Both pairs came out front then back,
-2480 × 3588 and 2480 × 3738 respectively. Auto height leaves extra
-border, especially on the reverse. The fifth request returned status 7
-(NO_DOCS) and both page-loaded and top-edge cleared. Treat that as
-normal batch completion after successful captures. These test sheets
-were upside down. The fourth side showed bleed-through and folds.
-
-## Interrupted duplex batch
-
-Opening the chute as the second sheet started caused sane_read to return
-status 9 (I/O error). A separate scanimage -A reported cover-open=yes.
-The batch summary counted three sides, including the failed one. Only
-two files existed. Both decoded and matched the first sheet from the
-uninterrupted run. Count validated, complete duplex pairs before resuming.
-Check the sensors after an I/O error because status 9 alone is ambiguous.
-
-After clearing the path, closing the chute and reloading only the second
-sheet, run in the same directory with sides 01 and 02 already saved
-and no files numbered 03 or higher.
-
-```bash
-scanimage --source 'ADF Duplex' --mode Color --resolution 300 \
-  --page-width 210 --page-height 0 --format=pnm \
-  --batch='side-%02d.pnm' --batch-start=3 --batch-count=3 -v
-```
-
-The new process saved sides 03 and 04, then returned 7 (empty feeder).
-No power cycle was needed. Comparing grayscale thumbnails against the
-uninterrupted scan showed all four sides matched in order. This tests a
-manual cover interruption. A mechanical jam or undetected double feed
-may still require the operator to review the last completed sheet.
+Quit ScanSnap, then remove `~/.local/share/applications/scansnap.desktop`
+and `~/.config/autostart/scansnap.desktop`. This leaves your PDFs,
+settings, firmware and recovery sessions in place.
