@@ -1,5 +1,8 @@
 """Small scanner silhouettes rendered directly at panel icon resolutions."""
 from functools import lru_cache
+from pathlib import Path
+
+from PySide6.QtCore import QStandardPaths
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
@@ -62,8 +65,23 @@ def render(state, size):
     return pixmap
 
 
+def install_icons():
+    """Give AppIndicator a distinct theme name to cache for each state."""
+    root = Path(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation))
+    for size in (16, 24, 32, 48, 64):
+        folder = root / "icons/hicolor" / f"{size}x{size}" / "apps"
+        folder.mkdir(parents=True, exist_ok=True)
+        for state in ("closed", "ready", "processing", "paused", "warning"):
+            path = folder / f"scansnap-{state}.png"
+            if not path.exists():
+                render(state, size).save(str(path))
+
+
 @lru_cache(maxsize=5)
 def scanner_icon(state):
+    named = QIcon.fromTheme(f"scansnap-{state}")
+    if not named.isNull():
+        return named
     icon = QIcon()
     for size in (16, 22, 24, 32, 48, 64):
         icon.addPixmap(render(state, size))

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout
 
 from monitor import CONFIG
 from overlay import Overlay
-from scanner_icon import scanner_icon, state_for
+from scanner_icon import install_icons, scanner_icon, state_for
 import inference
 from duplicates import version
 from output import (DEFAULT_PATTERN, DOCUMENT_PATTERN, DOCUMENT_FIELDS, TOKENS,
@@ -175,6 +175,7 @@ class Desktop(QWidget):
         self.build_settings()
         self.update_state("Connecting…")
         self.tray.show()
+        self.usb_action = b""
         self.usb = QProcess(self)
         self.usb.readyReadStandardOutput.connect(self.usb_event)
         self.usb.start("udevadm", ["monitor", "--udev", "--subsystem-match=usb", "--property"])
@@ -430,10 +431,14 @@ class Desktop(QWidget):
     def usb_event(self):
         while self.usb.canReadLine():
             line = bytes(self.usb.readLine()).strip().lower()
+            if line.startswith(b"action="):
+                self.usb_action = line.partition(b"=")[2]
             if line.startswith((b"product=4c5/128d/", b"product=04c5/128d/")):
                 if self.retry.isActive():
                     self.retry.start(250)
                 elif not (self.paused or self.handoff or self.busy or self.quitting):
+                    if self.usb_action == b"remove":
+                        self.update_state("Scanner unavailable")
                     # Some backends keep returning cached sensors after unplug.
                     # Release the stale USB address and discover the new device.
                     self.release()
@@ -450,7 +455,7 @@ class Desktop(QWidget):
         while self.worker.canReadLine():
             title, detail, current, total, timeout = json.loads(bytes(self.worker.readLine()))
             if title == "Idle":
-                if self.paused or self.handoff or self.quitting:
+                if self.paused or self.handoff or self.quitting or self.restarting:
                     continue
                 loaded = bool(detail["page-loaded"])
                 opened = detail["cover-open"]
@@ -591,6 +596,10 @@ def main():
     QLocalServer.removeServer(name)
     if not server.listen(name):
         raise RuntimeError(server.errorString())
+    try:
+        install_icons()
+    except OSError:
+        pass  # The tray also supports in-memory pixmaps.
     desktop = Desktop()
 
     def reopen():

@@ -213,3 +213,14 @@ class TrayTest(unittest.TestCase):
                 trash.assert_not_called()
                 d.review.close()
             self.assertIsNone(d.review)
+
+    def test_disconnect_updates_icon_before_worker_exits(self):
+        d = self.desktop
+        d.update_state("Ready", ready=True, loaded=True)
+        with patch.object(d.usb, "canReadLine", side_effect=[True, True, False]), \
+             patch.object(d.usb, "readLine", side_effect=[b"ACTION=remove", b"PRODUCT=4c5/128d/100"]), \
+             patch.object(d, "release") as release:
+            d.usb_event()
+            release.assert_called_once()
+        self.assertEqual(d.icon_state, "closed")
+        self.assertFalse(d.manual.isEnabled())
