@@ -3,6 +3,7 @@
 Turn a **Fujitsu ScanSnap S1300i** into a one-button PDF scanner on Linux.
 Open the feeder, load a document and press the blue button. One batch
 produces one searchable PDF in `~/Scans` or a folder you choose.
+This is a personal project written by an LLM.
 
 [Installation](#installation) · [User manual](#user-manual) · [Jam recovery](#jam-recovery) · [Troubleshooting](#troubleshooting)
 
