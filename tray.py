@@ -3,7 +3,6 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-import shutil
 import signal
 import subprocess
 import sys
@@ -17,7 +16,6 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout
     QComboBox, QLineEdit, QFormLayout, QLabel, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QToolButton,
     QVBoxLayout, QWidget)
 
-from monitor import CONFIG
 from overlay import Overlay
 from scanner_icon import install_icons, scanner_icon, state_for
 import inference
@@ -144,7 +142,7 @@ class Desktop(QWidget):
         self.pending_reviews = []
         self.review = None
         self.cleanup = prefs.get("cleanup", True)
-        self.paused = self.busy = self.quitting = self.handoff = False
+        self.paused = self.busy = self.quitting = False
         self.saved = False
         self.worker = QProcess(self)
         self.worker.setProcessChannelMode(QProcess.ForwardedErrorChannel)
@@ -152,8 +150,6 @@ class Desktop(QWidget):
         self.worker.finished.connect(self.finished)
         self.retry = QTimer(self, singleShot=True)
         self.retry.timeout.connect(self.start)
-        self.naps_timer = QTimer(self)
-        self.naps_timer.timeout.connect(self.check_naps)
         self.restarting = False
         self.jammed = False
         self.menu = QMenu(self)
@@ -163,7 +159,6 @@ class Desktop(QWidget):
         self.pause_action = self.menu.addAction("Pause automatic scanning", self.pause)
         self.menu.addSeparator()
         self.folder = self.menu.addAction("Open scans folder", self.open_folder)
-        self.external = self.menu.addAction("Open NAPS2", self.open_naps)
         self.menu.addSeparator()
         self.exit_action = self.menu.addAction("Quit", self.quit)
         self.tray = QSystemTrayIcon(self)
@@ -188,7 +183,7 @@ class Desktop(QWidget):
         self.summary = QLabel()
         layout.addWidget(self.summary)
         row = QHBoxLayout()
-        for action in (self.manual, self.pause_action, self.external):
+        for action in (self.manual, self.pause_action):
             button = QToolButton()
             button.setDefaultAction(action)
             row.addWidget(button)
@@ -408,7 +403,7 @@ class Desktop(QWidget):
             self.checker.kill()
             self.pending_reviews.clear()
         self.hide()
-        if not self.busy and not self.paused and not self.handoff:
+        if not self.busy and not self.paused:
             self.release()
 
     def open_folder(self):
@@ -419,14 +414,13 @@ class Desktop(QWidget):
         self.summary.setText(f"ScanSnap S1300i   ·   {text}")
         self.open_action.setText(f"Open ScanSnap · {text}")
         self.tray.setToolTip(self.summary.text())
-        state = state_for(text, ready=ready, busy=self.busy, paused=self.paused or self.handoff)
+        state = state_for(text, ready=ready, busy=self.busy, paused=self.paused)
         if state != getattr(self, "icon_state", None):
             self.icon_state = state
             self.tray.setIcon(scanner_icon(state))
         self.manual.setEnabled(ready and loaded)
         self.pause_action.setText("Resume automatic scanning" if self.paused else "Pause automatic scanning")
-        self.pause_action.setEnabled(not self.busy and not self.handoff)
-        self.external.setEnabled(not self.busy and not self.handoff and bool(shutil.which("naps2")))
+        self.pause_action.setEnabled(not self.busy)
 
     def usb_event(self):
         while self.usb.canReadLine():
@@ -436,7 +430,7 @@ class Desktop(QWidget):
             if line.startswith((b"product=4c5/128d/", b"product=04c5/128d/")):
                 if self.retry.isActive():
                     self.retry.start(250)
-                elif not (self.paused or self.handoff or self.busy or self.quitting):
+                elif not (self.paused or self.busy or self.quitting):
                     if self.usb_action == b"remove":
                         self.update_state("Scanner unavailable")
                     # Some backends keep returning cached sensors after unplug.
@@ -444,7 +438,7 @@ class Desktop(QWidget):
                     self.release()
 
     def start(self):
-        if self.worker.state() != QProcess.NotRunning or self.paused or self.handoff or self.quitting:
+        if self.worker.state() != QProcess.NotRunning or self.paused or self.quitting:
             return
         self.retry.stop()
         self.active_output = self.output
@@ -455,7 +449,7 @@ class Desktop(QWidget):
         while self.worker.canReadLine():
             title, detail, current, total, timeout = json.loads(bytes(self.worker.readLine()))
             if title == "Idle":
-                if self.paused or self.handoff or self.quitting or self.restarting:
+                if self.paused or self.quitting or self.restarting:
                     continue
                 loaded = bool(detail["page-loaded"])
                 opened = detail["cover-open"]
@@ -507,8 +501,6 @@ class Desktop(QWidget):
         self.busy = self.jammed = False
         if self.quitting:
             QApplication.quit()
-        elif self.handoff:
-            self.launch_naps()
         elif self.paused:
             self.update_state("Paused")
         else:
@@ -538,35 +530,6 @@ class Desktop(QWidget):
         else:
             self.update_state("Connecting…")
             self.start()
-
-    def open_naps(self):
-        self.handoff = True
-        self.update_state("Releasing scanner…")
-        self.release()
-
-    def launch_naps(self):
-        self.update_state("NAPS2 open")
-        env = os.environ.copy()
-        if (CONFIG / "dll.conf").exists():
-            env["SANE_CONFIG_DIR"] = str(CONFIG)
-        try:
-            # NAPS2 should stay open if ScanSnap quits during the handoff.
-            self.naps = subprocess.Popen(["naps2"], env=env, start_new_session=True)
-        except OSError as error:
-            self.return_from_naps()
-            QMessageBox.warning(self, "ScanSnap", str(error))
-            return
-        self.naps_timer.start(500)
-
-    def check_naps(self):
-        if self.naps.poll() is not None:
-            self.naps_timer.stop()
-            self.return_from_naps()
-
-    def return_from_naps(self):
-        self.handoff = False
-        self.update_state("Paused" if self.paused else "Connecting…")
-        self.start()
 
     def quit(self):
         self.quitting = True

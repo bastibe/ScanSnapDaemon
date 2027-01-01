@@ -36,34 +36,11 @@ class TrayTest(unittest.TestCase):
             d.pause()
             start.assert_called_once()
 
-    def test_handoff(self):
-        d = self.desktop
-        with patch.object(tray.subprocess, "Popen") as launch, patch.object(d.worker, "start") as start:
-            d.open_naps()
-            launch.assert_called_once()
-            self.assertFalse(d.pause_action.isEnabled())
-            launch.return_value.poll.return_value = None
-            d.check_naps()
-            start.assert_not_called()
-            launch.return_value.poll.return_value = 0
-            d.check_naps()
-            start.assert_called_once()
-
-    def test_handoff_while_paused(self):
-        d = self.desktop
-        d.pause()
-        with patch.object(tray.subprocess, "Popen"), patch.object(d.worker, "start") as start:
-            d.open_naps()
-            d.check_naps()
-            self.assertTrue(d.paused)
-            start.assert_not_called()
-
-    def test_no_handoff_during_scan(self):
+    def test_no_pause_during_scan(self):
         d = self.desktop
         d.busy = True
         d.update_state("Scanning")
         self.assertFalse(d.pause_action.isEnabled())
-        self.assertFalse(d.external.isEnabled())
 
     def test_disconnect_and_retry(self):
         d = self.desktop
